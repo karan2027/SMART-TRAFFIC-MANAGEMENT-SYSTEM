@@ -26,16 +26,20 @@ def calculate_iou(boxA: List[float], boxB: List[float]) -> float:
 
 
 class RollingRingBuffer:
-  """Circular ring buffer retaining the last 15 seconds of video frames for incident evidence clips."""
+  """Circular ring buffer retaining JPEG-compressed video frames for incident evidence clips."""
 
-  def __init__(self, buffer_seconds: int = 15, fps: int = 30):
-    self.capacity = max(30, buffer_seconds * fps)
+  def __init__(self, buffer_seconds: int = 15, fps: int = 15):
+    self.capacity = max(15, min(200, buffer_seconds * fps))
     self.buffer = collections.deque(maxlen=self.capacity)
     self.fps = fps
 
   def append(self, frame: np.ndarray, timestamp: float = None):
+    if frame is None:
+      return
     ts = timestamp or time.time()
-    self.buffer.append((frame.copy(), ts))
+    ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+    if ok:
+      self.buffer.append((buf.tobytes(), ts))
 
   def export_clip(
       self,
@@ -49,12 +53,17 @@ class RollingRingBuffer:
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     frames_to_write = list(self.buffer)
 
-    h, w = frames_to_write[0][0].shape[:2]
+    first_frame = cv2.imdecode(np.frombuffer(frames_to_write[0][0], dtype=np.uint8), cv2.IMREAD_COLOR)
+    if first_frame is None:
+      return False
+    h, w = first_frame.shape[:2]
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
     out = cv2.VideoWriter(output_path, fourcc, float(target_fps), (w, h))
 
-    for frame, _ in frames_to_write:
-      out.write(frame)
+    for jpeg_bytes, _ in frames_to_write:
+      decoded = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+      if decoded is not None:
+        out.write(decoded)
 
     out.release()
     logger.info(
@@ -87,9 +96,9 @@ class AccidentDetector:
     self.speed_drop_threshold_kmh = speed_drop_threshold_kmh
     self.duration_seconds_threshold = duration_seconds_threshold
 
-    # Circular memory ring buffer for 10-15s incident video evidence
+    # Circular memory ring buffer for incident video evidence (JPEG-compressed)
     self.ring_buffer = RollingRingBuffer(
-        buffer_seconds=buffer_seconds, fps=30
+        buffer_seconds=buffer_seconds, fps=10
     )
 
     # Track histories: track_id -> list of {'timestamp', 'bbox', 'speed_kmh'}
@@ -215,5 +224,14 @@ class AccidentDetector:
           if pair_key in self.active_overlaps:
             if now - self.active_overlaps[pair_key]['last_detected'] > 3.0:
               del self.active_overlaps[pair_key]
+
+    # Prune stale track histories to bound memory on 24/7 streams
+    if len(self.track_histories) > 300:
+      stale_ids = [
+          tid for tid, hist in self.track_histories.items()
+          if not hist or (now - hist[-1]['timestamp'] > 120.0)
+      ]
+      for tid in stale_ids:
+        del self.track_histories[tid]
 
     return new_incidents

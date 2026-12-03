@@ -29,8 +29,73 @@ const cameraSchema = new mongoose.Schema({
   },
   sourceType: {
     type: String,
-    enum: ['recorded_video', 'rtsp_stream', 'mobile_stream', 'ip_webcam', 'mock_stream'],
+    enum: ['recorded_video', 'rtsp_stream', 'mobile_stream', 'ip_webcam', 'mock_stream', 'phone'],
     default: 'recorded_video'
+  },
+  streamId: {
+    type: String,
+    default: '',
+    trim: true
+  },
+  protocol: {
+    type: String,
+    enum: ['mjpeg', 'rtsp', 'rtsps', 'rtmp_mediamtx', 'http_snapshot', 'youtube_live', 'file'],
+    default: 'mjpeg'
+  },
+  roadName: {
+    type: String,
+    default: ''
+  },
+  approach: {
+    type: String,
+    default: ''
+  },
+  laneCount: {
+    type: Number,
+    default: 2
+  },
+  countingLine: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  stopLine: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  roi: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  calibration: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  signalLightRoi: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  authUsername: {
+    type: String,
+    default: '',
+    select: false
+  },
+  authPassword: {
+    type: String,
+    default: '',
+    select: false
+  },
+  streamStatus: {
+    type: String,
+    enum: ['CONNECTING', 'LIVE', 'STALLED', 'OFFLINE', 'STOPPED'],
+    default: 'STOPPED'
+  },
+  latencyMs: {
+    type: Number,
+    default: 0
+  },
+  lastFrameAt: {
+    type: Date,
+    default: null
   },
   sourcePath: {
     type: String,

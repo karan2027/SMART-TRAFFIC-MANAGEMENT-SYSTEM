@@ -51,8 +51,8 @@ const V2XAdvisory = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         <div className="lg:col-span-2 card p-8 bg-gradient-to-br from-[#090e17] to-[#16223b] text-white border-2 border-brand/50 shadow-2xl relative overflow-hidden">
           <div className="flex justify-between items-center mb-6">
-            <span className="badge badge-emerald flex items-center gap-1.5 text-xs py-1 px-3">
-              <Radio size={13} className="animate-pulse" /> V2X SAE J2735 SPaT STREAM ACTIVE
+            <span className="badge badge-amber flex items-center gap-1.5 text-xs py-1 px-3">
+              <Radio size={13} /> SIMULATED V2X SPaT JSON ADVISORY (No RSU Hardware)
             </span>
             <span className="font-mono text-xs text-gray-400">
               Target Intersection: <strong>{selectedJunction}</strong>
@@ -110,12 +110,12 @@ const V2XAdvisory = () => {
 
             <div className="space-y-3 text-xs">
               <div className="info-row">
-                <span className="text-muted">Standard Protocol:</span>
-                <span className="font-mono font-bold text-primary">SAE J2735 / ETSI CAM</span>
+                <span className="text-muted">Payload Format:</span>
+                <span className="font-mono font-bold text-primary">JSON Advisory Schema (Non-J2735)</span>
               </div>
               <div className="info-row">
-                <span className="text-muted">Broadcast Interface:</span>
-                <span className="font-mono font-bold text-primary">REST / SSE / MQTT</span>
+                <span className="text-muted">Transport Interface:</span>
+                <span className="font-mono font-bold text-primary">REST Polling (No RSU / MQTT)</span>
               </div>
               <div className="info-row">
                 <span className="text-muted">Distance to Stop Line:</span>

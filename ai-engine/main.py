@@ -1,15 +1,24 @@
 import os
 import sys
+import time
+import asyncio
 import argparse
 import logging
-from typing import Optional, Dict
+from typing import Optional, Dict, List, Any
 from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
 import requests
 
 from video.processor import VideoProcessor
 from video.multi_stream_manager import MultiStreamManager
+from video.mobile_stream_ingest import (
+    probe_stream_availability,
+    grab_snapshot_jpeg,
+    discover_tailscale_peers,
+    discover_ip_webcam_endpoints
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,6 +28,21 @@ logger = logging.getLogger("TrafficAIEngine")
 
 processor: Optional[VideoProcessor] = None
 multi_stream_manager: Optional[MultiStreamManager] = None
+dynamic_stream_manager: Optional[MultiStreamManager] = None
+
+
+def get_dynamic_manager() -> MultiStreamManager:
+    global dynamic_stream_manager, processor
+    if dynamic_stream_manager is None:
+        config_file = os.getenv("CONFIG_PATH", "config/config.yaml")
+        det = processor.detector if processor is not None else None
+        dynamic_stream_manager = MultiStreamManager(
+            stream_sources=None,
+            config_path=config_file,
+            sync_with_backend=False,
+            detector=det
+        )
+    return dynamic_stream_manager
 
 from contextlib import asynccontextmanager
 
@@ -28,12 +52,16 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing VideoProcessor & loading YOLO model...")
     config_file = os.getenv("CONFIG_PATH", "config/config.yaml")
     processor = VideoProcessor(config_path=config_file)
+    get_dynamic_manager()
     logger.info("AI Engine initialized and ready.")
     yield
-    global multi_stream_manager
+    global multi_stream_manager, dynamic_stream_manager
     if multi_stream_manager:
         logger.info("Shutting down MultiStreamManager...")
         multi_stream_manager.stop()
+    if dynamic_stream_manager:
+        logger.info("Shutting down Dynamic MultiStreamManager...")
+        dynamic_stream_manager.stop()
 
 app = FastAPI(
     title="Intelligent Traffic Management - Python AI Engine",
@@ -246,6 +274,222 @@ def stop_junction_simulation():
         multi_stream_manager = None
         return {"success": True, "message": "MultiStreamManager stopped successfully."}
     return {"success": True, "message": "No active MultiStreamManager was running."}
+
+
+# ==========================================
+# PART 5: DYNAMIC MULTI-PHONE STREAMING & SIGNAL DECISION
+# ==========================================
+class StreamRegisterRequest(BaseModel):
+    streamId: Optional[str] = None
+    name: str
+    url: str
+    protocol: str = "mjpeg"
+    roadName: Optional[str] = None
+    roadId: Optional[str] = None
+    junctionId: Optional[str] = None
+    approach: Optional[str] = None
+    laneCount: int = 2
+    countingLine: Optional[Dict[str, Any]] = None
+    stopLine: Optional[Dict[str, Any]] = None
+    roi: Optional[List[List[float]]] = None
+    calibration: Optional[Dict[str, Any]] = None
+    signalLightRoi: Optional[Dict[str, float]] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+    autoStart: bool = False
+
+
+class StreamProbeRequest(BaseModel):
+    url: str
+    username: Optional[str] = None
+    password: Optional[str] = None
+    timeoutSeconds: float = 4.0
+
+
+@app.post("/streams/probe")
+def probe_stream_endpoint(req: StreamProbeRequest):
+    if not req.url.startswith(("http://", "https://", "rtsp://", "rtsps://", "rtmp://")) and not os.path.exists(req.url):
+        raise HTTPException(status_code=400, detail="Unsupported stream URL protocol")
+    res = probe_stream_availability(
+        req.url,
+        timeout_seconds=req.timeoutSeconds,
+        username=req.username,
+        password=req.password
+    )
+    return {"success": res["is_reachable"], "data": res}
+
+
+@app.post("/streams/probe-snapshot.jpg")
+def probe_stream_snapshot(req: StreamProbeRequest):
+    if not req.url.startswith(("http://", "https://", "rtsp://", "rtsps://", "rtmp://")) and not os.path.exists(req.url):
+        raise HTTPException(status_code=400, detail="Unsupported stream URL protocol")
+    res = grab_snapshot_jpeg(
+        req.url,
+        timeout_seconds=req.timeoutSeconds,
+        username=req.username,
+        password=req.password
+    )
+    if not res["success"] or not res["jpeg_bytes"]:
+        raise HTTPException(status_code=502, detail=res.get("error") or "Failed to grab frame from stream")
+    return Response(content=res["jpeg_bytes"], media_type="image/jpeg")
+
+
+@app.post("/streams")
+def register_stream(req: StreamRegisterRequest):
+    mgr = get_dynamic_manager()
+    info = mgr.add_stream(req.model_dump(), auto_start=req.autoStart)
+    return {"success": True, "data": info}
+
+
+@app.get("/streams")
+def list_streams():
+    mgr = get_dynamic_manager()
+    streams = mgr.list_streams()
+    return {"success": True, "count": len(streams), "data": streams}
+
+
+@app.delete("/streams/{stream_id}")
+def delete_stream(stream_id: str):
+    mgr = get_dynamic_manager()
+    removed = mgr.remove_stream(stream_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"Stream {stream_id} not found")
+    return {"success": True, "message": f"Stream {stream_id} removed"}
+
+
+@app.post("/streams/{stream_id}/start")
+def start_stream_endpoint(stream_id: str):
+    mgr = get_dynamic_manager()
+    try:
+        info = mgr.start_stream(stream_id)
+        return {"success": True, "data": info}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Stream {stream_id} not found")
+
+
+@app.post("/streams/{stream_id}/stop")
+def stop_stream_endpoint(stream_id: str):
+    mgr = get_dynamic_manager()
+    try:
+        info = mgr.stop_stream(stream_id)
+        return {"success": True, "data": info}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Stream {stream_id} not found")
+
+
+@app.get("/streams/{stream_id}/status")
+def get_stream_status_endpoint(stream_id: str):
+    mgr = get_dynamic_manager()
+    try:
+        return {"success": True, "data": mgr.get_stream_status(stream_id)}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Stream {stream_id} not found")
+
+
+@app.get("/streams/{stream_id}/snapshot.jpg")
+def get_stream_snapshot_endpoint(stream_id: str):
+    mgr = get_dynamic_manager()
+    jpeg = mgr.get_snapshot_jpeg(stream_id)
+    if not jpeg:
+        raise HTTPException(status_code=503, detail=f"No snapshot available for stream {stream_id}")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
+@app.get("/streams/{stream_id}/annotated.mjpeg")
+async def stream_annotated_mjpeg(stream_id: str):
+    mgr = get_dynamic_manager()
+    if stream_id not in mgr.streams:
+        raise HTTPException(status_code=404, detail=f"Stream {stream_id} not found")
+
+    async def frame_generator():
+        last_sent = None
+        last_send_ts = 0.0
+        loop = asyncio.get_running_loop()
+        while stream_id in mgr.streams:
+            jpeg = mgr.get_annotated_jpeg(stream_id)
+            now_t = loop.time()
+            if jpeg and (jpeg is not last_sent or (now_t - last_send_ts) >= 1.5):
+                last_sent = jpeg
+                last_send_ts = now_t
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n" +
+                    jpeg + b"\r\n"
+                )
+            await asyncio.sleep(0.05)
+
+    return StreamingResponse(
+        frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame"
+    )
+
+
+@app.get("/junctions/{junction_id}/decision")
+def get_junction_decision_endpoint(junction_id: str):
+    mgr = get_dynamic_manager()
+    dec = mgr.get_junction_decision(junction_id)
+    if not dec:
+        raise HTTPException(status_code=404, detail=f"No active streams/decision for junction {junction_id}")
+    return {"success": True, "data": dec}
+
+
+@app.get("/live/overview")
+def get_ai_live_overview():
+    mgr = get_dynamic_manager()
+    return {"success": True, "data": mgr.get_live_overview()}
+
+
+class IpWebcamDiscoverRequest(BaseModel):
+    host: str
+    port: int = 8080
+    username: Optional[str] = None
+    password: Optional[str] = None
+    timeoutSeconds: float = 2.5
+
+
+@app.get("/streams/discover-tailscale")
+def discover_tailscale_endpoint():
+    return {"success": True, "data": discover_tailscale_peers()}
+
+
+@app.post("/streams/discover-ipwebcam")
+def discover_ipwebcam_endpoint(req: IpWebcamDiscoverRequest):
+    try:
+        data = discover_ip_webcam_endpoints(
+            host=req.host,
+            port=req.port,
+            username=req.username,
+            password=req.password,
+            timeout_seconds=req.timeoutSeconds
+        )
+        return {"success": data["reachable"], "data": data}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.get("/model/capabilities")
+def get_model_capabilities_endpoint():
+    mgr = get_dynamic_manager()
+    return {"success": True, "data": mgr.detector.get_capabilities()}
+
+
+@app.get("/system/hardware")
+def get_system_hardware_endpoint():
+    import platform
+    import torch
+    import psutil
+    return {
+        "success": True,
+        "data": {
+            "os": platform.platform(),
+            "cpuCores": os.cpu_count(),
+            "ramTotalGb": round(psutil.virtual_memory().total / (1024 ** 3), 2),
+            "ramUsedPercent": psutil.virtual_memory().percent,
+            "cudaAvailable": torch.cuda.is_available(),
+            "gpuName": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+        }
+    }
 
 # ==========================================
 # CLI ENTRYPOINT

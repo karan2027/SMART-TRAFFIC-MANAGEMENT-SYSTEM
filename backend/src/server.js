@@ -1,8 +1,11 @@
+const http = require('http');
 const mongoose = require('mongoose');
 const app = require('./app');
 const connectDB = require('./config/db');
 const Road = require('./models/Road');
 const Camera = require('./models/Camera');
+const { attachLiveWebSocket } = require('./wsLive');
+const { startLiveTelemetrySync } = require('./controllers/streamController');
 
 const PORT = process.env.PORT || 5000;
 
@@ -45,13 +48,24 @@ const startServer = async () => {
     console.warn('[DB WARNING] Database disconnected. Seed skipped. Install/Start MongoDB to enable data persistence.');
   }
 
-  app.listen(PORT, () => {
+  const server = http.createServer(app);
+  attachLiveWebSocket(server);
+  const telemetrySyncTimer = startLiveTelemetrySync(10000);
+
+  server.listen(PORT, () => {
     console.log(`===========================================================`);
-    console.log(`[TRAFFIC MANAGEMENT STAGE 1 BACKEND SERVER STARTED]`);
+    console.log(`[TRAFFIC MANAGEMENT BACKEND SERVER + WEBSOCKET STARTED]`);
     console.log(`Server URL: http://localhost:${PORT}`);
     console.log(`API Base  : http://localhost:${PORT}/api`);
+    console.log(`WebSocket : ws://localhost:${PORT}/ws/live`);
     console.log(`===========================================================`);
   });
+
+  const cleanup = () => {
+    clearInterval(telemetrySyncTimer);
+  };
+  process.on('SIGINT', cleanup);
+  process.on('SIGTERM', cleanup);
 };
 
 startServer();

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getViolations, reviewViolation, recordViolation } from '../services/api';
+import { getViolations, reviewViolation, recordViolation, getBackendHealth } from '../services/api';
 import {
   ShieldAlert,
   CheckCircle,
@@ -28,6 +28,11 @@ const TrafficViolations = () => {
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedViolation, setSelectedViolation] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
+
+  useEffect(() => {
+    getBackendHealth().then(h => setDemoMode(Boolean(h?.demoMode))).catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchViolations();
@@ -69,6 +74,7 @@ const TrafficViolations = () => {
   };
 
   const handleSimulateViolation = async (type) => {
+    if (!demoMode) return;
     try {
       await recordViolation({
         violationType: type,
@@ -101,24 +107,30 @@ const TrafficViolations = () => {
           </p>
         </div>
         <div className="flex gap-2">
-          <button
-            className="btn-secondary text-xs"
-            onClick={() => handleSimulateViolation('RED_LIGHT_JUMP')}
-          >
-            + Simulate Red Light
-          </button>
-          <button
-            className="btn-secondary text-xs"
-            onClick={() => handleSimulateViolation('WRONG_SIDE_DRIVING')}
-          >
-            + Simulate Wrong-Side
-          </button>
-          <button
-            className="btn-secondary text-xs"
-            onClick={() => handleSimulateViolation('TRIPLE_RIDING')}
-          >
-            + Simulate Triple Riding
-          </button>
+          {demoMode ? (
+            <>
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => handleSimulateViolation('RED_LIGHT_JUMP')}
+              >
+                + SIMULATED Red Light
+              </button>
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => handleSimulateViolation('WRONG_SIDE_DRIVING')}
+              >
+                + SIMULATED Wrong-Side
+              </button>
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => handleSimulateViolation('TRIPLE_RIDING')}
+              >
+                + SIMULATED Triple Riding
+              </button>
+            </>
+          ) : (
+            <span className="status-badge moderate">Random Generators Off (DEMO_MODE=false)</span>
+          )}
         </div>
       </div>
 
@@ -268,14 +280,14 @@ const TrafficViolations = () => {
                     className="btn-primary text-xs flex items-center gap-1.5"
                     onClick={() => handleReview('VERIFIED')}
                   >
-                    <CheckCircle size={14} /> Verify & Issue E-Challan
+                    <CheckCircle size={14} /> Verify Record (Prototype Only)
                   </button>
                 </div>
               </div>
             </div>
           ) : (
             <div className="card p-12 text-center text-muted">
-              Select a violation from the queue to review evidence and confirm e-challan.
+              Select a violation from the queue to review candidate evidence.
             </div>
           )}
         </div>

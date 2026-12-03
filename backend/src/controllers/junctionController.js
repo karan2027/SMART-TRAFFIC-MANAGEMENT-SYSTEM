@@ -93,24 +93,13 @@ exports.createJunction = async (req, res, next) => {
       });
     }
 
-    // Validate 4 approaches
-    if (!Array.isArray(approaches) || approaches.length !== 4) {
+    // Validate >= 1 approaches (supports dynamic N-way junctions)
+    if (!Array.isArray(approaches) || approaches.length < 1) {
       return res.status(400).json({
         success: false,
-        message: 'A 4-way junction must provide exactly 4 approaches (NORTH, SOUTH, EAST, WEST)',
+        message: 'A junction must provide at least 1 approach',
         errorCode: 'INVALID_APPROACHES'
       });
-    }
-
-    const directions = approaches.map(a => (a.direction || '').toUpperCase());
-    for (const reqDir of VALID_DIRECTIONS) {
-      if (!directions.includes(reqDir)) {
-        return res.status(400).json({
-          success: false,
-          message: `Missing required directional approach: ${reqDir}`,
-          errorCode: 'MISSING_DIRECTION'
-        });
-      }
     }
 
     const newJunction = await DBStore.createJunction({
@@ -119,10 +108,12 @@ exports.createJunction = async (req, res, next) => {
       description: description || '',
       location: location || {},
       approaches,
+      phases: req.body.phases || null,
+      activeDirection: (approaches[0]?.direction || 'NORTH').toUpperCase(),
       timingParameters: timingParameters || {
-        minGreenSeconds: 15,
-        maxGreenSeconds: 75,
-        yellowClearanceSeconds: 4,
+        minGreenSeconds: 10,
+        maxGreenSeconds: 60,
+        yellowClearanceSeconds: 3,
         allRedClearanceSeconds: 2,
         targetCycleSeconds: 120
       }

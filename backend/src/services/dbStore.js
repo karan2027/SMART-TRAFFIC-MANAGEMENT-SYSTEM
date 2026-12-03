@@ -15,6 +15,17 @@ const GreenCorridor = require('../models/GreenCorridor');
 const TrafficPrediction = require('../models/TrafficPrediction');
 const Alert = require('../models/Alert');
 const EnvironmentalTelemetry = require('../models/EnvironmentalTelemetry');
+const SignalDecision = require('../models/SignalDecision');
+
+function sanitizeCamera(cam) {
+  if (!cam) return null;
+  const obj = cam.toObject ? cam.toObject() : { ...cam };
+  const hasAuth = Boolean(obj.authUsername || obj.authPassword);
+  delete obj.authPassword;
+  delete obj.authUsername;
+  obj.hasAuth = hasAuth;
+  return obj;
+}
 
 // Global event bus for real-time SSE alerts & telemetry updates
 const alertEmitter = new EventEmitter();
@@ -195,7 +206,7 @@ const memoryStore = {
       lastHeartbeat: new Date(),
       createdAt: new Date()
     },
-    // Mobile Stream Camera Example
+    // Mobile Stream Camera Example (disabled/offline by default until real phone connects)
     {
       cameraId: 'CAM_MOBILE_01',
       name: 'Android Mobile Field Unit #1 (IP Webcam)',
@@ -203,14 +214,15 @@ const memoryStore = {
       junctionId: 'JUNC001',
       sourceType: 'mobile_stream',
       sourcePath: '',
-      streamUrl: 'http://192.168.1.105:8080/video',
-      ipAddress: '192.168.1.105',
+      streamUrl: '',
+      ipAddress: '',
       port: 8080,
       isMobileCamera: true,
       resolution: { width: 1280, height: 720 },
-      fps: 25,
-      status: 'online',
-      lastHeartbeat: new Date(),
+      fps: 15,
+      status: 'offline',
+      streamStatus: 'STOPPED',
+      lastHeartbeat: null,
       createdAt: new Date()
     },
     // Junction 2 Cameras
@@ -548,21 +560,7 @@ const memoryStore = {
   anprRecords: [],
   greenCorridors: [],
   predictions: [],
-  alerts: [
-    {
-      alertId: 'ALT_INIT_01',
-      type: 'CONGESTION',
-      severity: 'HIGH',
-      title: 'South Corridor Surge Detected',
-      message: 'Approaching Southbound lane has 8 queuing vehicles; average speed dropped to 18 km/h.',
-      junctionId: 'JUNC001',
-      roadId: 'ROAD_S01',
-      cameraId: 'CAM_SOUTH',
-      status: 'NEW',
-      metadata: { queueCount: 8, avgSpeed: 18.2 },
-      timestamp: new Date()
-    }
-  ],
+  alerts: [],
   environmentalTelemetry: [
     {
       junctionId: 'JUNC001',
@@ -575,7 +573,8 @@ const memoryStore = {
     }
   ],
   trafficReadings: [],
-  analysisJobs: []
+  analysisJobs: [],
+  signalDecisions: []
 };
 
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -617,24 +616,39 @@ class DBStore {
       const filter = {};
       if (roadId) filter.roadId = roadId;
       if (junctionId) filter.junctionId = junctionId;
-      return await Camera.find(filter).sort({ createdAt: -1 });
+      const docs = await Camera.find(filter).sort({ createdAt: -1 });
+      return docs.map(sanitizeCamera);
     }
     let list = [...memoryStore.cameras];
     if (roadId) list = list.filter(c => c.roadId === roadId);
     if (junctionId) list = list.filter(c => c.junctionId === junctionId);
-    return list;
+    return list.map(sanitizeCamera);
   }
 
   static async getCameraById(cameraId) {
     if (isDbConnected()) {
-      return await Camera.findOne({ cameraId });
+      const doc = await Camera.findOne({ cameraId });
+      return sanitizeCamera(doc);
     }
-    return memoryStore.cameras.find(c => c.cameraId === cameraId) || null;
+    const found = memoryStore.cameras.find(c => c.cameraId === cameraId) || null;
+    return sanitizeCamera(found);
+  }
+
+  static async getCameraCredentials(cameraId) {
+    if (isDbConnected()) {
+      const doc = await Camera.findOne({ cameraId }).select('+authUsername +authPassword');
+      if (!doc) return { username: null, password: null };
+      return { username: doc.authUsername || null, password: doc.authPassword || null };
+    }
+    const found = memoryStore.cameras.find(c => c.cameraId === cameraId);
+    if (!found) return { username: null, password: null };
+    return { username: found.authUsername || null, password: found.authPassword || null };
   }
 
   static async createCamera(data) {
     if (isDbConnected()) {
-      return await Camera.create(data);
+      const doc = await Camera.create(data);
+      return sanitizeCamera(doc);
     }
     const camera = {
       ...data,
@@ -643,23 +657,23 @@ class DBStore {
       createdAt: new Date()
     };
     memoryStore.cameras.unshift(camera);
-    return camera;
+    return sanitizeCamera(camera);
   }
 
   static async updateCamera(cameraId, updates) {
     if (isDbConnected()) {
-      const cam = await Camera.findOne({ cameraId });
+      const cam = await Camera.findOne({ cameraId }).select('+authUsername +authPassword');
       if (cam) {
         Object.assign(cam, updates);
         await cam.save();
-        return cam;
+        return sanitizeCamera(cam);
       }
       return null;
     }
     const cam = memoryStore.cameras.find(c => c.cameraId === cameraId);
     if (cam) {
       Object.assign(cam, updates, { updatedAt: new Date() });
-      return cam;
+      return sanitizeCamera(cam);
     }
     return null;
   }
@@ -722,6 +736,9 @@ class DBStore {
       return await TrafficReading.insertMany(readings);
     }
     memoryStore.trafficReadings.push(...readings);
+    if (memoryStore.trafficReadings.length > 2000) {
+      memoryStore.trafficReadings.splice(0, memoryStore.trafficReadings.length - 2000);
+    }
     return readings;
   }
 
@@ -1680,6 +1697,38 @@ class DBStore {
     const item = { ...data, timestamp: new Date() };
     memoryStore.environmentalTelemetry.unshift(item);
     return item;
+  }
+
+  // ==========================================
+  // SIGNAL DECISION AUDIT LOGS (PART 5)
+  // ==========================================
+  static async recordSignalDecision(data) {
+    const decisionId = data.decisionId || `DEC_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const payload = {
+      ...data,
+      decisionId,
+      timestamp: data.timestamp ? new Date(data.timestamp) : new Date()
+    };
+    if (isDbConnected()) {
+      return await SignalDecision.create(payload);
+    }
+    memoryStore.signalDecisions.unshift(payload);
+    if (memoryStore.signalDecisions.length > 1000) {
+      memoryStore.signalDecisions.length = 1000;
+    }
+    return payload;
+  }
+
+  static async getSignalDecisions({ junctionId, limit = 50 } = {}) {
+    const lim = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    if (isDbConnected()) {
+      const filter = {};
+      if (junctionId) filter.junctionId = junctionId.toUpperCase();
+      return await SignalDecision.find(filter).sort({ timestamp: -1 }).limit(lim);
+    }
+    let list = [...memoryStore.signalDecisions];
+    if (junctionId) list = list.filter(d => d.junctionId === junctionId.toUpperCase());
+    return list.slice(0, lim);
   }
 }
 

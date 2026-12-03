@@ -3,6 +3,10 @@
 *.tar.gz
 *.rar
 
+# Unnecessary local screenshot/problem folders
+problem/
+Problem/
+
 # Node dependencies & build artifacts
 node_modules/
 coverage/
@@ -27,12 +31,12 @@ env/
 *.onnx
 *.engine
 
+# Logs
+*.log
+
 # Video & Large output files
-data/videos/*.mp4
-data/videos/*.avi
-data/videos/*.mov
-data/outputs/*.mp4
-data/outputs/*.avi
+data/videos/*
+data/outputs/*
 !data/videos/.gitkeep
 !data/outputs/.gitkeep
 

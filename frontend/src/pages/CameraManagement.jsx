@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { getCameras, createCamera, deleteCamera, testCameraConnection, getRoads, getJunctions } from '../services/api';
 import { Camera, Smartphone, Plus, Trash2, CheckCircle, AlertTriangle, RefreshCw, Radio, Info, Wifi } from 'lucide-react';
 
@@ -106,12 +107,17 @@ const CameraManagement = () => {
             Configure Android mobile IP Webcam devices, RTSP CCTV streams, and assign cameras to multi-junction approaches.
           </p>
         </div>
-        <button
-          className="btn-primary flex items-center gap-2"
-          onClick={() => setShowAddModal(true)}
-        >
-          <Plus size={16} /> Register New Camera
-        </button>
+        <div className="flex gap-2">
+          <Link to="/phone-streams" className="btn-secondary flex items-center gap-2" style={{ textDecoration: 'none' }}>
+            <Smartphone size={16} /> Live Phone / YouTube Setup
+          </Link>
+          <button
+            className="btn-primary flex items-center gap-2"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={16} /> Register New Camera
+          </button>
+        </div>
       </div>
 
       {/* Android Mobile Phone Streaming Instructions Card */}
@@ -201,7 +207,7 @@ const CameraManagement = () => {
                     </td>
                     <td>
                       <span className="badge badge-emerald text-xs flex items-center gap-1 w-fit">
-                        <CheckCircle size={12} /> {cam.status.toUpperCase()}
+                        <CheckCircle size={12} /> {(cam.status || 'offline').toUpperCase()}
                       </span>
                     </td>
                     <td>

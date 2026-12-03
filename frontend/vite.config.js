@@ -17,6 +17,10 @@ export default defineConfig({
       '/outputs': {
         target: 'http://localhost:5000',
         changeOrigin: true
+      },
+      '/ws': {
+        target: 'ws://localhost:5000',
+        ws: true
       }
     }
   }

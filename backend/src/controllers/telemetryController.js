@@ -1,5 +1,7 @@
 const os = require('os');
+const mongoose = require('mongoose');
 const DBStore = require('../services/dbStore');
+const AIService = require('../services/aiService');
 
 // GET /api/telemetry/environmental - Environmental carbon offset metrics
 exports.getEnvironmental = async (req, res, next) => {
@@ -67,13 +69,39 @@ exports.recordEnvironmental = async (req, res, next) => {
   }
 };
 
-// GET /api/telemetry/system-health - Real hardware, process, and Edge AI deployment stats
+// GET /api/telemetry/system-health (and /api/system/health) - Live backend + AI engine hardware, stream FPS & error stats
 exports.getSystemHealth = async (req, res, next) => {
   try {
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
     const usedMem = totalMem - freeMem;
     const cpuLoad = os.loadavg();
+
+    let aiHealth = { status: 'offline' };
+    let aiHardware = null;
+    let aiOverview = null;
+    try {
+      aiHealth = await AIService.checkHealth();
+    } catch (e) {}
+
+    if (aiHealth && aiHealth.status === 'ok') {
+      try {
+        const hwRes = await AIService.getSystemHardware();
+        aiHardware = hwRes?.data || hwRes;
+      } catch (e) {}
+      try {
+        const ovRes = await AIService.getLiveOverview();
+        aiOverview = ovRes?.data || null;
+      } catch (e) {}
+    }
+
+    const aiStreams = aiOverview?.streams || [];
+    const liveStreams = aiStreams.filter(s => s.health?.status === 'LIVE');
+    const avgProcessingFps = liveStreams.length > 0
+      ? Number((liveStreams.reduce((sum, s) => sum + (s.metrics?.processingFps || 0), 0) / liveStreams.length).toFixed(2))
+      : 0;
+    const recentErrors = aiOverview?.recentErrors || [];
+    const mongoReady = mongoose.connection.readyState === 1;
 
     res.json({
       success: true,
@@ -91,24 +119,38 @@ exports.getSystemHealth = async (req, res, next) => {
         process: {
           uptimeSeconds: Math.round(process.uptime()),
           memoryUsageMb: {
-            rss: (process.memoryUsage().rss / (1024 * 1024)).toFixed(1),
-            heapTotal: (process.memoryUsage().heapTotal / (1024 * 1024)).toFixed(1),
-            heapUsed: (process.memoryUsage().heapUsed / (1024 * 1024)).toFixed(1)
+            rss: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
+            heapTotal: Number((process.memoryUsage().heapTotal / (1024 * 1024)).toFixed(1)),
+            heapUsed: Number((process.memoryUsage().heapUsed / (1024 * 1024)).toFixed(1))
           },
           nodeVersion: process.version
         },
-        edgeAiDeployment: {
-          targetDevice: 'NVIDIA Jetson Orin Nano (8GB)',
-          modelFormat: 'FP16 / INT8 TensorRT Engine (YOLOv8n)',
-          sub100msInference: true,
-          expectedInferenceFps: 28.5,
-          zeroInternetDependency: true,
-          cabinetRelayInterface: 'NEMA TS2 / Model 170 Optocoupled GPIO'
+        aiEngine: {
+          online: aiHealth?.status === 'ok',
+          status: aiHealth?.status || 'offline',
+          modelLoaded: Boolean(aiHealth?.model_loaded ?? aiHealth?.modelLoaded),
+          modelCapabilities: aiOverview?.modelCapabilities || aiHealth?.modelCapabilities || null,
+          hardware: aiHardware,
+          streamsRegistered: aiStreams.length,
+          streamsLive: liveStreams.length,
+          averageProcessingFps: avgProcessingFps,
+          streams: aiStreams.map(s => ({
+            streamId: s.streamId,
+            status: s.health?.status || 'STOPPED',
+            fps: s.health?.fps ?? 0,
+            processingFps: s.metrics?.processingFps ?? 0,
+            effectiveSkip: s.metrics?.effectiveSkip ?? null,
+            reconnectAttempts: s.health?.reconnect_attempts ?? 0,
+            lastFrameAt: s.health?.last_frame_at || null,
+            lastError: s.health?.last_error || null
+          })),
+          recentErrors
         },
         database: {
-          storageEngine: 'MongoDB with In-Memory Resilient Cache Fallback',
-          status: 'CONNECTED_ACTIVE'
-        }
+          storageEngine: mongoReady ? 'MongoDB (Connected)' : 'In-Memory Resilient Fallback (MongoDB disconnected)',
+          status: mongoReady ? 'CONNECTED_ACTIVE' : 'IN_MEMORY_FALLBACK'
+        },
+        timestamp: new Date().toISOString()
       }
     });
   } catch (err) {

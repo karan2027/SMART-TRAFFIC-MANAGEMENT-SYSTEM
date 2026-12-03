@@ -1,24 +1,9 @@
 const http = require('http');
 const https = require('https');
-const url = require('url');
+const net = require('net');
 const DBStore = require('../services/dbStore');
-
-// SSRF Protection: Restrict test connection to safe local/private network ranges or explicit protocols
-function isSafeStreamUrl(targetUrl) {
-  try {
-    const parsed = new URL(targetUrl);
-    if (!['http:', 'https:', 'rtsp:'].includes(parsed.protocol)) {
-      return false;
-    }
-    // Block AWS/cloud metadata endpoints (e.g. 169.254.169.254)
-    if (parsed.hostname === '169.254.169.254') {
-      return false;
-    }
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
+const AIService = require('../services/aiService');
+const { isSafeStreamUrl } = require('../middleware/streamSecurity');
 
 exports.getCameras = async (req, res, next) => {
   try {
@@ -224,14 +209,78 @@ exports.testConnection = async (req, res, next) => {
 
       probeReq.end();
     } else {
-      // RTSP protocol mock verification
-      await DBStore.updateCamera(cameraId, { status: 'online', connectionError: null, lastHeartbeat: new Date() });
-      return res.json({
-        success: true,
-        status: 'online',
-        message: `RTSP stream protocol endpoint registered. Streaming ready on ${testUrl}`,
-        latencyMs: 15
-      });
+      // Real RTSP/RTMP verification via Python AI Engine OpenCV probe (no mock)
+      try {
+        const creds = await DBStore.getCameraCredentials(cameraId);
+        const probeRes = await AIService.probeStream({
+          url: testUrl,
+          username: creds.username,
+          password: creds.password,
+          timeoutSeconds: 4.0
+        });
+        const info = probeRes?.data || {};
+        if (probeRes?.success && info.is_reachable) {
+          await DBStore.updateCamera(cameraId, {
+            status: 'online',
+            streamStatus: 'LIVE',
+            connectionError: null,
+            latencyMs: info.latency_ms || (Date.now() - startTime),
+            lastHeartbeat: new Date()
+          });
+          return res.json({
+            success: true,
+            status: 'online',
+            message: `Stream verified via OpenCV (${info.resolution || 'connected'})`,
+            latencyMs: info.latency_ms || (Date.now() - startTime),
+            resolution: info.resolution
+          });
+        }
+        const errMsg = info.error || 'RTSP/RTMP stream unreachable or failed to decode initial frame';
+        await DBStore.updateCamera(cameraId, { status: 'offline', streamStatus: 'OFFLINE', connectionError: errMsg });
+        return res.json({
+          success: false,
+          status: 'offline',
+          message: errMsg,
+          errorCode: 'STREAM_UNREACHABLE'
+        });
+      } catch (aiErr) {
+        // Fallback: honest TCP port check when Python AI engine is offline (never fake online!)
+        const host = parsed.hostname;
+        const portNum = parseInt(parsed.port || (parsed.protocol === 'rtsp:' ? '554' : '1935'), 10);
+        const tcpSocket = new net.Socket();
+        tcpSocket.setTimeout(3000);
+        tcpSocket.connect(portNum, host, async () => {
+          const latency = Date.now() - startTime;
+          tcpSocket.destroy();
+          await DBStore.updateCamera(cameraId, { status: 'online', connectionError: null, latencyMs: latency, lastHeartbeat: new Date() });
+          return res.json({
+            success: true,
+            status: 'online',
+            message: `TCP endpoint reachable on ${host}:${portNum} (start AI engine for full frame decode check)`,
+            latencyMs: latency
+          });
+        });
+        tcpSocket.on('error', async (err) => {
+          tcpSocket.destroy();
+          await DBStore.updateCamera(cameraId, { status: 'offline', streamStatus: 'OFFLINE', connectionError: err.message });
+          return res.json({
+            success: false,
+            status: 'offline',
+            message: `Stream unreachable (${err.message})`,
+            errorCode: 'CONNECTION_REFUSED'
+          });
+        });
+        tcpSocket.on('timeout', async () => {
+          tcpSocket.destroy();
+          await DBStore.updateCamera(cameraId, { status: 'offline', streamStatus: 'OFFLINE', connectionError: 'TCP timeout' });
+          return res.json({
+            success: false,
+            status: 'offline',
+            message: `Connection timed out to ${host}:${portNum}`,
+            errorCode: 'TIMEOUT'
+          });
+        });
+      }
     }
   } catch (err) {
     next(err);

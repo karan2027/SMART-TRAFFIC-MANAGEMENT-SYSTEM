@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const API_BASE = '/api';
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+export { API_BASE };
 
 // ==========================================
 // ROADS & CORRIDORS
@@ -309,5 +310,140 @@ export const getEnvironmentalTelemetry = async (junctionId = 'JUNC001') => {
 
 export const getSystemHealth = async () => {
   const res = await axios.get(`${API_BASE}/telemetry/system-health`);
+  return res.data;
+};
+
+export const getBackendHealth = async () => {
+  const res = await axios.get(`${API_BASE}/health`);
+  return res.data;
+};
+
+// ==========================================
+// MULTI-PHONE LIVE STREAMS & CONTROL ROOM (PART 5)
+// ==========================================
+export function getStreamAuthHeaders() {
+  const token =
+    (typeof window !== 'undefined' && window.localStorage?.getItem('stms_stream_api_token')) ||
+    import.meta.env?.VITE_STREAM_API_TOKEN ||
+    '';
+  return token ? { 'x-api-token': token } : {};
+}
+
+export async function fetchStreamTicket() {
+  const res = await axios.post(`${API_BASE}/streams/session-ticket`, {}, { headers: getStreamAuthHeaders() });
+  return res.data?.data?.ticket || null;
+}
+
+export function withTicket(urlPath, ticket) {
+  if (!urlPath) return urlPath;
+  const full = urlPath.startsWith('http') ? urlPath : `${API_BASE.replace(/\/api$/, '')}${urlPath}`;
+  if (!ticket) return full;
+  const sep = full.includes('?') ? '&' : '?';
+  return `${full}${sep}ticket=${encodeURIComponent(ticket)}`;
+}
+
+export function buildLiveWebSocketUrl(ticket = null) {
+  if (API_BASE.startsWith('http')) {
+    const wsBase = API_BASE.replace(/^http/, 'ws').replace(/\/api$/, '');
+    return `${wsBase}/ws/live${ticket ? `?ticket=${encodeURIComponent(ticket)}` : ''}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/live${ticket ? `?ticket=${encodeURIComponent(ticket)}` : ''}`;
+}
+
+export const discoverTailscale = async () => {
+  const res = await axios.get(`${API_BASE}/streams/discover-tailscale`, { headers: getStreamAuthHeaders() });
+  return res.data;
+};
+
+export const discoverIpWebcam = async ({ host, port = 8080, username = null, password = null }) => {
+  const res = await axios.post(
+    `${API_BASE}/streams/discover-ipwebcam`,
+    { host, port, username, password },
+    { headers: getStreamAuthHeaders() }
+  );
+  return res.data;
+};
+
+export const getStreams = async () => {
+  const res = await axios.get(`${API_BASE}/streams`, { headers: getStreamAuthHeaders() });
+  return res.data;
+};
+
+export const createStream = async (data) => {
+  const res = await axios.post(`${API_BASE}/streams`, data, { headers: getStreamAuthHeaders() });
+  return res.data;
+};
+
+export const updateStream = async (streamId, data) => {
+  const res = await axios.put(`${API_BASE}/streams/${encodeURIComponent(streamId)}`, data, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const deleteStream = async (streamId) => {
+  const res = await axios.delete(`${API_BASE}/streams/${encodeURIComponent(streamId)}`, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const startStream = async (streamId) => {
+  const res = await axios.post(`${API_BASE}/streams/${encodeURIComponent(streamId)}/start`, {}, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const stopStream = async (streamId) => {
+  const res = await axios.post(`${API_BASE}/streams/${encodeURIComponent(streamId)}/stop`, {}, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const getStreamStatus = async (streamId) => {
+  const res = await axios.get(`${API_BASE}/streams/${encodeURIComponent(streamId)}/status`, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const probeStream = async ({ url, username, password }) => {
+  const res = await axios.post(`${API_BASE}/streams/probe`, { url, username, password }, {
+    headers: getStreamAuthHeaders()
+  });
+  return res.data;
+};
+
+export const probeStreamSnapshotUrl = async ({ url, username, password }) => {
+  const res = await axios.post(
+    `${API_BASE}/streams/probe-snapshot.jpg`,
+    { url, username, password },
+    { responseType: 'blob', headers: getStreamAuthHeaders() }
+  );
+  return URL.createObjectURL(res.data);
+};
+
+export const getLiveOverview = async () => {
+  const res = await axios.get(`${API_BASE}/live/overview`, { headers: getStreamAuthHeaders() });
+  return res.data;
+};
+
+export const getSignalDecisions = async (junctionId = null, limit = 30) => {
+  const params = { limit };
+  if (junctionId) params.junctionId = junctionId;
+  const res = await axios.get(`${API_BASE}/live/decisions`, { params, headers: getStreamAuthHeaders() });
+  return res.data;
+};
+
+export const getEmergencyStatus = async () => {
+  const res = await axios.get(`${API_BASE}/emergency/status`);
+  return res.data;
+};
+
+export const getLiveTraffic = async () => {
+  const res = await axios.get(`${API_BASE}/traffic/live`);
   return res.data;
 };

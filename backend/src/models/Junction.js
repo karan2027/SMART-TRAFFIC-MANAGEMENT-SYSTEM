@@ -3,8 +3,9 @@ const mongoose = require('mongoose');
 const approachSchema = new mongoose.Schema({
   direction: {
     type: String,
-    enum: ['NORTH', 'SOUTH', 'EAST', 'WEST'],
-    required: true
+    required: true,
+    uppercase: true,
+    trim: true
   },
   approachId: {
     type: String,
@@ -111,14 +112,17 @@ const junctionSchema = new mongoose.Schema({
     type: [approachSchema],
     validate: {
       validator: function(v) {
-        return Array.isArray(v) && v.length === 4;
+        return Array.isArray(v) && v.length >= 1;
       },
-      message: 'A 4-way junction must have exactly 4 directional approaches (NORTH, SOUTH, EAST, WEST).'
+      message: 'A junction must have at least 1 approach.'
     }
+  },
+  phases: {
+    type: [[String]],
+    default: null
   },
   activeDirection: {
     type: String,
-    enum: ['NORTH', 'SOUTH', 'EAST', 'WEST'],
     default: 'NORTH'
   },
   currentPhaseState: {

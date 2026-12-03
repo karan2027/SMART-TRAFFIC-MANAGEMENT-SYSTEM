@@ -1,0 +1,52 @@
+# MediaMTX configuration for STMS / AITMS Online Multi-Phone Streaming
+# Phones push RTMP/SRT/RTSP streams here (e.g., via Larix Broadcaster).
+# The Python AI engine pulls from rtsp://<server>:8554/<stream-name>.
+#
+# IMPORTANT: Change the default publish credentials before exposing to the internet!
+
+logLevel: info
+logDestinations: [stdout]
+
+# RTMP ingest (used by Larix Broadcaster on Android/iOS)
+rtmp: yes
+rtmpAddress: :1935
+
+# RTSP server (used by AI Engine cv2.VideoCapture)
+rtsp: yes
+rtspAddress: :8554
+protocols: [tcp, udp]
+
+# Optional HLS & WebRTC for browser diagnostics
+hls: yes
+hlsAddress: :8888
+webrtc: no
+
+# Stream-key / credential authentication
+# Publish requires username "stms_phone" and password/key (change "CHANGE_ME_STREAM_KEY"!).
+# Read is allowed from localhost / private LAN or with read credentials.
+authMethod: internal
+authInternalUsers:
+  - user: stms_phone
+    pass: CHANGE_ME_STREAM_KEY
+    ips: []
+    permissions:
+      - action: publish
+        path:
+
+  - user: stms_engine
+    pass: CHANGE_ME_READ_KEY
+    ips: []
+    permissions:
+      - action: read
+        path:
+
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    permissions:
+      - action: read
+        path:
+
+paths:
+  all_others:
+    source: publisher

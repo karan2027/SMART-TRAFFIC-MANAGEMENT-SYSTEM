@@ -1,212 +1,401 @@
 import React, { useState, useEffect } from 'react';
-import { getCameras, getJunctionById } from '../services/api';
-import { Video, RefreshCw, Smartphone, Camera, Radio, CheckCircle, AlertCircle, Eye } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Video,
+  RefreshCw,
+  Smartphone,
+  Radio,
+  Play,
+  Square,
+  AlertTriangle,
+  Settings,
+  ShieldAlert
+} from 'lucide-react';
+import {
+  getLiveOverview,
+  startStream,
+  stopStream,
+  fetchStreamTicket,
+  withTicket,
+  buildLiveWebSocketUrl,
+  API_BASE
+} from '../services/api';
 
 const LiveCameras = () => {
-  const [cameras, setCameras] = useState([]);
-  const [selectedJunction, setSelectedJunction] = useState('JUNC001');
-  const [junctionData, setJunctionData] = useState(null);
-  const [selectedCamera, setSelectedCamera] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [selectedStreamId, setSelectedStreamId] = useState(null);
+  const [streamTicket, setStreamTicket] = useState(null);
+  const [transport, setTransport] = useState('CONNECTING');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 4000);
-    return () => clearInterval(interval);
-  }, [selectedJunction]);
-
-  const fetchData = async () => {
+  const loadSnapshot = async () => {
     try {
-      const [cRes, jRes] = await Promise.all([
-        getCameras(),
-        getJunctionById(selectedJunction)
-      ]);
-      if (cRes.success) setCameras(cRes.data);
-      if (jRes.success) {
-        setJunctionData(jRes.data);
-        if (!selectedCamera && cRes.data.length > 0) {
-          setSelectedCamera(cRes.data[0]);
+      const ovRes = await getLiveOverview();
+      if (ovRes?.success && ovRes.data) {
+        setOverview(ovRes.data);
+        setErrorMsg('');
+        if (!selectedStreamId && ovRes.data.streams?.length > 0) {
+          setSelectedStreamId(ovRes.data.streams[0].streamId);
         }
       }
     } catch (err) {
-      console.error('Error fetching live feeds:', err);
+      if (err?.response?.status === 401) {
+        setErrorMsg('Authentication required: enter your Stream API Token in Phone Streams.');
+      } else {
+        setErrorMsg(err.response?.data?.message || err.message);
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  useEffect(() => {
+    let isMounted = true;
+    let ws = null;
+    let es = null;
+
+    const init = async () => {
+      let ticket = null;
+      try {
+        ticket = await fetchStreamTicket();
+        if (isMounted) setStreamTicket(ticket);
+      } catch (e) {}
+
+      await loadSnapshot();
+
+      const startSseFallback = () => {
+        if (!isMounted) return;
+        es = new EventSource(withTicket(`${API_BASE}/live/events`, ticket));
+        es.onopen = () => {
+          if (isMounted) setTransport('SSE LIVE');
+        };
+        es.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (isMounted && msg?.data) {
+              setOverview(msg.data);
+              setLoading(false);
+            }
+          } catch (e) {}
+        };
+        es.onerror = () => {
+          if (isMounted) setTransport('RECONNECTING');
+        };
+      };
+
+      try {
+        ws = new WebSocket(buildLiveWebSocketUrl(ticket));
+        let opened = false;
+        ws.onopen = () => {
+          opened = true;
+          if (isMounted) setTransport('WS LIVE');
+        };
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (isMounted && msg?.data) {
+              setOverview(msg.data);
+              setLoading(false);
+            }
+          } catch (e) {}
+        };
+        ws.onerror = () => {
+          if (!opened) {
+            try { ws.close(); } catch (e) {}
+            startSseFallback();
+          }
+        };
+        ws.onclose = () => {
+          if (isMounted && opened) setTransport('RECONNECTING');
+        };
+      } catch (e) {
+        startSseFallback();
+      }
+    };
+
+    init();
+
+    return () => {
+      isMounted = false;
+      if (ws) ws.close();
+      if (es) es.close();
+    };
+  }, []);
+
+  const streams = overview?.streams || [];
+  const selectedStream = streams.find((s) => s.streamId === selectedStreamId) || streams[0] || null;
+  const metrics = selectedStream?.metrics || null;
+  const modelCaps = overview?.modelCapabilities || null;
+  const detections = metrics?.detections || [];
+
+  const handleStart = async (id) => {
+    setErrorMsg('');
+    try {
+      await startStream(id);
+      await loadSnapshot();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || err.message);
+    }
+  };
+
+  const handleStop = async (id) => {
+    setErrorMsg('');
+    try {
+      await stopStream(id);
+      await loadSnapshot();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || err.message);
+    }
+  };
+
   return (
-    <div className="page-container">
-      <div className="page-header flex justify-between items-center mb-6">
+    <div>
+      <div className="page-header">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">Live Camera Monitoring & Mobile Feeds</h2>
-          <p className="text-sm text-secondary">
-            Multi-stream neural perception ingestion supporting Android IP Webcam, RTSP CCTV, and local feeds.
+          <h2 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Video size={22} /> Live Camera Monitoring &amp; Real AI Detections
+          </h2>
+          <p className="page-subtitle">
+            Real-time Android IP Webcam (Tailscale / LAN) &amp; RTSP camera ingestion with live YOLOv8 + ByteTrack inference. Zero hardcoded or synthetic statistics.
           </p>
         </div>
-        <div className="flex gap-3">
-          <select
-            className="input-select"
-            value={selectedJunction}
-            onChange={(e) => setSelectedJunction(e.target.value)}
-          >
-            <option value="JUNC001">Grand Cross (JUNC001)</option>
-            <option value="JUNC002">Metro Hub (JUNC002)</option>
-          </select>
-          <button className="btn-secondary flex items-center gap-2" onClick={fetchData}>
-            <RefreshCw size={16} /> Refresh Feeds
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className={`health-pill ${transport.includes('LIVE') ? 'live' : 'stalled'}`}>{transport}</span>
+          <span className={`health-pill ${overview?.aiEngineOnline ? 'live' : 'offline'}`}>
+            {overview?.aiEngineOnline ? 'AI ENGINE ONLINE' : 'AI ENGINE OFFLINE'}
+          </span>
+          <button type="button" className="btn-secondary" onClick={loadSnapshot}>
+            <RefreshCw size={15} /> Refresh
           </button>
+          <Link to="/phone-streams" className="btn-primary" style={{ textDecoration: 'none' }}>
+            <Settings size={15} /> Manage Cameras
+          </Link>
         </div>
       </div>
 
-      {/* Main Focus Feed + Telemetry Inspector */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-        <div className="lg:col-span-2 card p-4">
-          <div className="flex justify-between items-center mb-3">
-            <div className="flex items-center gap-2">
-              <span className="live-indicator-dot"></span>
-              <span className="font-semibold text-primary">
-                {selectedCamera ? selectedCamera.name : 'Primary Feed'}
-              </span>
-              {selectedCamera?.isMobileCamera && (
-                <span className="badge badge-amber flex items-center gap-1 text-xs">
-                  <Smartphone size={12} /> Mobile Stream
+      {errorMsg && (
+        <div className="panel" style={{ borderColor: '#f87171', marginBottom: '1rem', color: '#b91c1c' }}>
+          <AlertTriangle size={15} style={{ verticalAlign: 'middle', marginRight: '0.4rem' }} />
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Honest Emergency Capability Banner */}
+      {modelCaps && !modelCaps.emergencyClassesSupported && (
+        <div className="safety-banner" style={{ marginBottom: '1rem' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <ShieldAlert size={16} />
+            <strong>Emergency Vehicle Detection: Unavailable</strong> — {modelCaps.emergencyLimitation}
+          </span>
+        </div>
+      )}
+
+      {/* Main Live Video + Real Telemetry Panel */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
+        <div className="panel" style={{ gridColumn: 'span 2' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Smartphone size={17} />
+              <strong>{selectedStream ? selectedStream.name : 'No Live Camera Selected'}</strong>
+              {selectedStream && (
+                <span className={`health-pill ${(selectedStream.status || 'stopped').toLowerCase()}`}>
+                  {selectedStream.status || 'STOPPED'}
                 </span>
               )}
             </div>
-            <div className="text-xs text-muted">
-              {selectedCamera?.resolution?.width}x{selectedCamera?.resolution?.height} @ {selectedCamera?.fps} FPS
-            </div>
-          </div>
-
-          <div className="video-player-box relative bg-black rounded-lg overflow-hidden flex items-center justify-center min-h-[360px]">
-            {selectedCamera?.sourcePath ? (
-              <video
-                key={selectedCamera.cameraId}
-                src={`/${selectedCamera.sourcePath}`}
-                controls
-                autoPlay
-                loop
-                muted
-                className="w-full h-full object-cover max-h-[420px]"
-              />
-            ) : selectedCamera?.streamUrl ? (
-              <div className="text-center p-6">
-                <Radio size={48} className="mx-auto mb-2 text-brand animate-pulse" />
-                <p className="font-semibold text-white">Live Stream Ingest Active</p>
-                <p className="text-xs text-gray-400 mt-1">{selectedCamera.streamUrl}</p>
-                <span className="badge badge-emerald mt-3">Connected (Sub-100ms)</span>
-              </div>
-            ) : (
-              <div className="text-center p-6 text-gray-400">
-                <Video size={48} className="mx-auto mb-2 opacity-50" />
-                <p>Select a camera feed to view</p>
+            {selectedStream && (
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                  {selectedStream.fps ? `${selectedStream.fps} FPS` : '0 FPS'}
+                  {selectedStream.latencyMs ? ` • ${selectedStream.latencyMs} ms` : ''}
+                </span>
+                {selectedStream.status === 'LIVE' || selectedStream.status === 'CONNECTING' ? (
+                  <button type="button" className="btn-secondary" onClick={() => handleStop(selectedStream.streamId)}>
+                    <Square size={13} /> Stop
+                  </button>
+                ) : (
+                  <button type="button" className="btn-primary" onClick={() => handleStart(selectedStream.streamId)}>
+                    <Play size={13} /> Start
+                  </button>
+                )}
               </div>
             )}
+          </div>
 
-            {/* AI HUD Overlay simulation */}
-            <div className="absolute top-3 left-3 bg-black/70 backdrop-blur px-3 py-1.5 rounded text-xs text-white border border-white/10">
-              <span className="text-emerald-400 font-mono">YOLOv8 + ByteTrack</span> | Active Vehicles: 6 | Latency: 42ms
-            </div>
+          <div className="stream-preview-box" style={{ borderRadius: '6px', minHeight: '320px' }}>
+            {selectedStream && selectedStream.status === 'LIVE' && overview?.aiEngineOnline ? (
+              <img
+                src={withTicket(selectedStream.annotatedStreamUrl, streamTicket)}
+                alt={`Live AI annotated feed for ${selectedStream.name}`}
+              />
+            ) : selectedStream ? (
+              <div style={{ textAlign: 'center', color: '#cbd5e1', padding: '1.5rem' }}>
+                <Radio size={36} style={{ marginBottom: '0.5rem', opacity: 0.7 }} />
+                <div style={{ fontWeight: 700 }}>
+                  Camera {selectedStream.streamId} is {selectedStream.status || 'STOPPED'}
+                </div>
+                <div style={{ fontSize: '0.78rem', marginTop: '0.25rem', opacity: 0.85 }}>
+                  {selectedStream.status === 'OFFLINE' || selectedStream.status === 'STALLED'
+                    ? 'Camera unreachable. Attempting automatic reconnection...'
+                    : 'Click Start to begin live OpenCV + YOLO stream processing.'}
+                </div>
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', color: '#cbd5e1', padding: '1.5rem' }}>
+                <Video size={36} style={{ marginBottom: '0.5rem', opacity: 0.6 }} />
+                <div>No live phone/IP cameras registered yet.</div>
+                <Link to="/phone-streams" className="btn-primary" style={{ marginTop: '0.75rem', textDecoration: 'none' }}>
+                  Configure Phone / YouTube Camera
+                </Link>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Selected Feed Telemetry */}
-        <div className="card p-5 flex flex-col justify-between">
-          <div>
-            <h3 className="font-bold text-lg mb-3">Feed Telemetry & AI Parsing</h3>
-            <div className="space-y-3">
-              <div className="info-row">
-                <span className="text-muted text-xs">Camera ID:</span>
-                <span className="font-mono text-sm font-semibold">{selectedCamera?.cameraId || '—'}</span>
+        {/* Real-Time Camera Telemetry */}
+        <div className="panel">
+          <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.85rem' }}>Real Camera Telemetry</h3>
+          {selectedStream ? (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Camera ID</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>{selectedStream.streamId}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Road / Approach</span>
+                  <strong>{selectedStream.roadName} ({selectedStream.approach})</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Last Frame Received</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.74rem' }}>
+                    {selectedStream.lastFrameAt ? new Date(selectedStream.lastFrameAt).toLocaleTimeString() : 'Never'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Density / Congestion</span>
+                  <span className={`status-badge ${(metrics?.congestionLevel || 'low').toLowerCase()}`}>
+                    {metrics?.densityLevel || 'LOW'} / {metrics?.congestionLevel || 'LOW'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Speed</span>
+                  <strong>
+                    {metrics?.averageSpeedKmh === null || metrics?.averageSpeedKmh === undefined
+                      ? 'Unavailable (uncalibrated)'
+                      : `${metrics.averageSpeedKmh} km/h`}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Flow (Last 60s / Rate)</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>
+                    {metrics?.intervalCount ?? 0} veh/min ({metrics?.flowRateVph ?? 0} veh/hr)
+                  </strong>
+                </div>
               </div>
-              <div className="info-row">
-                <span className="text-muted text-xs">Bound Road / Approach:</span>
-                <span className="text-sm font-medium">{selectedCamera?.roadId || 'ROAD001'}</span>
-              </div>
-              <div className="info-row">
-                <span className="text-muted text-xs">Ingest Protocol:</span>
-                <span className="badge badge-muted text-xs uppercase">{selectedCamera?.sourceType || 'RECORDED_VIDEO'}</span>
-              </div>
-              <div className="info-row">
-                <span className="text-muted text-xs">Health Status:</span>
-                <span className="badge badge-emerald text-xs flex items-center gap-1">
-                  <CheckCircle size={12} /> ONLINE
-                </span>
-              </div>
-            </div>
 
-            <hr className="my-4 border-subtle" />
+              <h4 style={{ fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                Real Vehicle Class Counts (Current Frame / Line Total: {metrics?.lineCrossedTotal ?? 0})
+              </h4>
+              <div className="mini-metrics-grid" style={{ padding: 0, borderTop: 'none', marginBottom: '1rem' }}>
+                <div className="mini-metric-cell">
+                  <div className="mini-metric-label">Cars</div>
+                  <div className="mini-metric-val">{metrics?.classCounts?.cars ?? 0}</div>
+                </div>
+                <div className="mini-metric-cell">
+                  <div className="mini-metric-label">Bikes</div>
+                  <div className="mini-metric-val">{metrics?.classCounts?.motorcycles ?? 0}</div>
+                </div>
+                <div className="mini-metric-cell">
+                  <div className="mini-metric-label">Buses</div>
+                  <div className="mini-metric-val">{metrics?.classCounts?.buses ?? 0}</div>
+                </div>
+                <div className="mini-metric-cell">
+                  <div className="mini-metric-label">Trucks</div>
+                  <div className="mini-metric-val">{metrics?.classCounts?.trucks ?? 0}</div>
+                </div>
+              </div>
 
-            <h4 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">Detection Breakdown</h4>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-canvas-subtle p-2 rounded">
-                <span className="text-muted block">Cars</span>
-                <span className="text-lg font-bold text-primary">4</span>
-              </div>
-              <div className="bg-canvas-subtle p-2 rounded">
-                <span className="text-muted block">Two-Wheelers</span>
-                <span className="text-lg font-bold text-teal">2</span>
-              </div>
-              <div className="bg-canvas-subtle p-2 rounded">
-                <span className="text-muted block">Buses</span>
-                <span className="text-lg font-bold text-amber">0</span>
-              </div>
-              <div className="bg-canvas-subtle p-2 rounded">
-                <span className="text-muted block">Avg Speed</span>
-                <span className="text-lg font-bold text-emerald">32 km/h</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-subtle">
-            <span className="text-xs text-muted block mb-1">Assigned Junction Phase:</span>
-            <span className="font-bold text-emerald-600 dark:text-emerald-400">
-              {junctionData?.activeDirection || 'NORTH'} GREEN ({junctionData?.currentPhaseState || 'ACTIVE'})
-            </span>
-          </div>
+              <h4 style={{ fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                Live Tracked Objects ({detections.length})
+              </h4>
+              {detections.length === 0 ? (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  {selectedStream.status === 'LIVE' ? 'No vehicles currently detected in frame.' : 'Stream inactive.'}
+                </div>
+              ) : (
+                <div style={{ maxHeight: '180px', overflowY: 'auto' }}>
+                  <table className="custom-table">
+                    <thead>
+                      <tr>
+                        <th>Track</th>
+                        <th>Class</th>
+                        <th>Conf</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detections.map((d, idx) => (
+                        <tr key={`${d.trackId}_${idx}`}>
+                          <td style={{ fontFamily: 'var(--font-mono)' }}>#{d.trackId}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{d.className}</td>
+                          <td style={{ fontFamily: 'var(--font-mono)' }}>{Math.round((d.confidence || 0) * 100)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Select or add a live camera to inspect real telemetry.</div>
+          )}
         </div>
       </div>
 
-      {/* Grid of all Available Cameras */}
-      <h3 className="text-lg font-bold mb-4">All Active Feeds ({cameras.length})</h3>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {cameras.map((cam) => {
-          const isSelected = selectedCamera?.cameraId === cam.cameraId;
-          return (
+      {/* Multi-Camera Grid */}
+      <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>
+        Registered Live Cameras ({streams.length})
+      </h3>
+      {loading ? (
+        <div className="loading-box"><div className="spinner" /><span>Loading camera feeds...</span></div>
+      ) : streams.length === 0 ? (
+        <div className="panel empty-box">No live cameras registered.</div>
+      ) : (
+        <div className="control-room-grid">
+          {streams.map((s) => (
             <div
-              key={cam.cameraId}
-              onClick={() => setSelectedCamera(cam)}
-              className={`card p-3 cursor-pointer transition-all border-2 ${
-                isSelected ? 'border-brand shadow-md bg-surface-mint' : 'border-transparent hover:border-medium'
-              }`}
+              key={s.streamId}
+              className="stream-tile"
+              style={{
+                cursor: 'pointer',
+                border: selectedStream?.streamId === s.streamId ? '2px solid var(--brand-primary)' : undefined
+              }}
+              onClick={() => setSelectedStreamId(s.streamId)}
             >
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-xs font-bold truncate max-w-[150px]">{cam.name}</span>
-                {cam.isMobileCamera ? (
-                  <span className="badge badge-amber text-[10px] py-0.5">Mobile</span>
+              <div className="stream-tile-header">
+                <div>
+                  <strong>{s.name}</strong>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{s.roadName} • {s.approach}</div>
+                </div>
+                <span className={`health-pill ${(s.status || 'stopped').toLowerCase()}`}>{s.status || 'STOPPED'}</span>
+              </div>
+              <div className="stream-preview-box">
+                {s.status === 'LIVE' && overview?.aiEngineOnline ? (
+                  <img src={withTicket(s.annotatedStreamUrl, streamTicket)} alt={s.name} />
                 ) : (
-                  <span className="badge badge-emerald text-[10px] py-0.5">CCTV</span>
+                  <span style={{ color: '#cbd5e1', fontSize: '0.78rem' }}>{s.status || 'STOPPED'}</span>
                 )}
               </div>
-              <div className="bg-video-bg rounded aspect-video flex items-center justify-center text-white/50 text-xs overflow-hidden">
-                {cam.sourcePath ? (
-                  <video src={`/${cam.sourcePath}`} className="w-full h-full object-cover" muted />
-                ) : (
-                  <div className="flex flex-col items-center">
-                    <Camera size={24} className="mb-1 text-white/70" />
-                    <span>Live Stream</span>
-                  </div>
-                )}
-              </div>
-              <div className="flex justify-between items-center mt-2 text-[11px] text-muted">
-                <span>{cam.roadId}</span>
-                <span className="text-emerald font-semibold">● ONLINE</span>
+              <div style={{ padding: '0.6rem 0.9rem', fontSize: '0.76rem', display: 'flex', justifyContent: 'space-between' }}>
+                <span>In ROI: <strong>{s.metrics?.activeVehicles ?? 0}</strong></span>
+                <span>Line Crossed: <strong>{s.metrics?.lineCrossedTotal ?? 0}</strong></span>
+                <span>{s.metrics?.congestionLevel || 'LOW'}</span>
               </div>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

@@ -18,6 +18,8 @@ from detection.animal_hazard_detector import AnimalHazardDetector
 from detection.pedestrian_safety_detector import PedestrianSafetyDetector
 from detection.anpr_detector import ANPRDetector
 from detection.violation_detector import TrafficViolationDetector
+from detection.emergency_detector import EmergencyVehicleDetector
+from traffic.adaptive_controller import AdaptiveSignalController
 from traffic.green_corridor_router import GreenCorridorRouter
 from traffic.prediction_engine import TrafficPredictionEngine
 from traffic.v2x_spat_glosa import V2XSPaTGLOSA
@@ -239,6 +241,116 @@ def run_all_tests():
         if savings["cycle_savings"]["co2_prevented_kg"] <= 0 or savings["cycle_savings"]["fuel_saved_litres"] <= 0:
             raise AssertionError("Environmental calculation produced non-positive values")
     test("Environmental Telemetry (Idle Reduction -> Fuel Saved -> CO2 & PM2.5 Prevented)", test_environmental)
+
+    # 10. Webster Adaptive Controller & Phase Clearance FSM (merged from test_stage2_step2.py)
+    def test_webster_and_fsm():
+        controller = AdaptiveSignalController(min_green=15, max_green=75, yellow_time=4, all_red_time=2, target_cycle=120)
+        telemetry = {
+            "NORTH": {"queueCount": 14, "flowRateVph": 1200.0, "activeVehicles": 14},
+            "SOUTH": {"queueCount": 7,  "flowRateVph": 650.0,  "activeVehicles": 7},
+            "EAST":  {"queueCount": 2,  "flowRateVph": 250.0,  "activeVehicles": 2},
+            "WEST":  {"queueCount": 1,  "flowRateVph": 150.0,  "activeVehicles": 1}
+        }
+        result = controller.calculate_webster_allocations(telemetry)
+        alloc = result["allocatedGreenSeconds"]
+        assert alloc["NORTH"] > alloc["SOUTH"] > alloc["EAST"]
+        assert alloc["NORTH"] <= controller.max_green
+        assert alloc["WEST"] >= controller.min_green
+
+        controller.current_phase_start = time.time() - (controller.current_phase_duration + 1)
+        s1 = controller.tick(telemetry)
+        assert s1["phaseState"] == "YELLOW_CLEARANCE" and s1["signalStates"][s1["activeDirection"]] == "YELLOW"
+        controller.current_phase_start = time.time() - (controller.current_phase_duration + 1)
+        s2 = controller.tick(telemetry)
+        assert s2["phaseState"] == "ALL_RED_CLEARANCE" and all(sig == "RED" for sig in s2["signalStates"].values())
+        controller.current_phase_start = time.time() - (controller.current_phase_duration + 1)
+        s3 = controller.tick(telemetry)
+        assert s3["phaseState"] == "GREEN_ACTIVE" and s3["signalStates"][s3["activeDirection"]] == "GREEN"
+    test("Webster Adaptive Signal Controller & Phase Clearance FSM", test_webster_and_fsm)
+
+    # 11. Emergency Vehicle Detector & Preemption Lifecycle (merged from test_stage2_step3.py)
+    def test_emergency_detector_and_preemption():
+        em_det = EmergencyVehicleDetector(confidence_threshold=0.70)
+        fire_crop = np.zeros((120, 80, 3), dtype=np.uint8)
+        fire_crop[:, :] = (20, 20, 210)
+        fire_crop[:24, 25:55] = (255, 100, 100)
+        assert em_det.analyze_crop(fire_crop)["vehicle_type"] == "FIRE_TRUCK"
+
+        amb_crop = np.ones((120, 80, 3), dtype=np.uint8) * 230
+        amb_crop[45:75, 30:50] = (20, 20, 220)
+        amb_crop[55:65, 15:65] = (20, 20, 220)
+        amb_crop[:24, 20:40] = (220, 30, 20)
+        amb_crop[:24, 40:60] = (20, 20, 220)
+        assert em_det.analyze_crop(amb_crop)["vehicle_type"] == "AMBULANCE"
+
+        car_crop = np.ones((120, 80, 3), dtype=np.uint8) * 60
+        assert em_det.analyze_crop(car_crop)["is_emergency"] is False
+
+        controller = AdaptiveSignalController(min_green=20, max_green=60, yellow_time=4, all_red_time=2, target_cycle=100)
+        controller.active_direction = "NORTH"
+        controller.phase_state = "GREEN_ACTIVE"
+        controller.current_phase_start = time.time()
+        controller.current_phase_duration = 30
+        p1 = controller.trigger_emergency_preemption(approach="SOUTH", vehicle_type="AMBULANCE")
+        assert p1["phaseState"] == "EMERGENCY_YELLOW_CLEARANCE" and p1["signalStates"]["NORTH"] == "YELLOW"
+        controller.current_phase_start = time.time() - 4.0
+        p2 = controller.tick()
+        assert p2["phaseState"] == "EMERGENCY_ALL_RED" and all(sig == "RED" for sig in p2["signalStates"].values())
+        controller.current_phase_start = time.time() - 2.0
+        p3 = controller.tick()
+        assert p3["phaseState"] == "EMERGENCY_GREEN_CORRIDOR" and p3["signalStates"]["SOUTH"] == "GREEN"
+        assert p3["signalStates"]["NORTH"] == "RED" and p3["signalStates"]["EAST"] == "RED" and p3["signalStates"]["WEST"] == "RED"
+        p4 = controller.clear_emergency_preemption()
+        assert p4["phaseState"] == "ALL_RED_CLEARANCE" and p4["emergencyOverride"]["isActive"] is False
+        controller.current_phase_start = time.time() - 3.0
+        p5 = controller.tick()
+        assert p5["activeDirection"] == "NORTH" and p5["signalStates"]["NORTH"] == "GREEN"
+    test("Emergency Vehicle Classification & Safe Clearance FSM", test_emergency_detector_and_preemption)
+
+    # 12. MultiStreamManager Concurrent 4-Way Ingestion & Emergency Recovery (merged from test_stage2_step2.py & step3.py)
+    def test_multistream_manager_integration():
+        from video.multi_stream_manager import MultiStreamManager
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        streams = {
+            "NORTH": os.path.join(base_dir, "data", "videos", "traffic_road_01.mp4"),
+            "SOUTH": os.path.join(base_dir, "data", "videos", "v3.mp4"),
+            "EAST":  os.path.join(base_dir, "data", "videos", "tv2.mp4"),
+            "WEST":  os.path.join(base_dir, "data", "videos", "v4.mp4")
+        }
+        manager = MultiStreamManager(stream_sources=streams, junction_id="JUNC001", config_path="config/config.yaml", sync_with_backend=False)
+        manager.start()
+        try:
+            time.sleep(2.5)
+            snap = manager.get_telemetry_snapshot()
+            assert "signalControl" in snap and "websterCalculations" in snap
+            assert len(snap["approaches"]) == 4
+
+            manager.set_simulated_emergency(approach="EAST", vehicle_type="AMBULANCE", duration_seconds=15.0)
+            time.sleep(1.5)
+            em_snap = manager.get_telemetry_snapshot()
+            assert em_snap["emergencyStatus"]["isActive"] is True
+            assert em_snap["emergencyStatus"]["approach"] == "EAST"
+
+            manager.clear_emergency()
+            time.sleep(0.5)
+            post_snap = manager.get_telemetry_snapshot()
+            assert post_snap["emergencyStatus"]["isActive"] is False
+        finally:
+            manager.stop()
+    test("MultiStreamManager 4-Way Concurrent Ingestion & Emergency Recovery", test_multistream_manager_integration)
+
+    # 13. RTSPS & YouTube Live URL Helpers
+    def test_rtsps_and_youtube_helpers():
+        from video.mobile_stream_ingest import is_youtube_url, _inject_credentials, _mask_url, _find_yt_dlp
+        assert is_youtube_url("https://www.youtube.com/watch?v=5qap5aO4i9A") is True
+        assert is_youtube_url("https://youtu.be/dQw4w9WgXcQ") is True
+        assert is_youtube_url("https://youtube.com/live/abc123") is True
+        assert is_youtube_url("http://10.249.38.1:8080/video") is False
+        injected = _inject_credentials("rtsps://100.79.95.14:8554/live", "camuser", "p@ss")
+        assert injected == "rtsps://camuser:p%40ss@100.79.95.14:8554/live"
+        assert _mask_url(injected) == "rtsps://***:***@100.79.95.14:8554/live"
+        assert _find_yt_dlp() is not None
+    test("RTSPS Credentials, Masking & YouTube URL Helpers", test_rtsps_and_youtube_helpers)
 
     print("\n" + "="*65)
     print(f"TOTAL TESTS: {passed + failed} | PASSED: {passed} | FAILED: {failed}")

@@ -64,3 +64,30 @@ congestion_thresholds:
   severe_speed_below: 15.0
   high_speed_below: 30.0
   moderate_speed_below: 45.0
+
+multi_stream:
+  max_streams: 8
+  process_every_n_frames: 2
+  inference_size: 416
+  target_fps_per_stream: 5.0
+  adaptive_degrade: true
+  max_adaptive_skip: 8
+  stalled_threshold_seconds: 5.0
+  offline_threshold_seconds: 30.0
+  detectors:
+    emergency: false       # Off by default: yolov8n.pt lacks emergency classes; enable only with EMERGENCY_MODEL_PATH
+    accident: true
+    pedestrian: true
+    animal: true
+    violation: true
+    anpr: false            # Disabled: no real OCR engine integrated yet
+    signal_light_hsv: true # Experimental HSV light-box reader
+  require_calibration_for_speed: true
+
+signal_controller:
+  min_green: 10
+  max_green: 60
+  yellow_time: 3
+  all_red_time: 2
+  max_red_wait: 120
+  fail_safe_fixed_green: 20

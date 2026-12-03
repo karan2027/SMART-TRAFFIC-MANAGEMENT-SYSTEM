@@ -98,7 +98,7 @@ const TrafficPrediction = () => {
         <div className="lg:col-span-2 card p-5">
           <h3 className="font-bold text-base mb-4 flex items-center justify-between">
             <span>Observed Flow vs AI Forecast Horizon (+{selectedHorizon}m)</span>
-            <span className="badge badge-muted text-xs">Holt's Double Exponential Model</span>
+            <span className="badge badge-amber text-xs">SIMULATED / Heuristic Baseline Model</span>
           </h3>
 
           <div className="h-[320px] w-full">

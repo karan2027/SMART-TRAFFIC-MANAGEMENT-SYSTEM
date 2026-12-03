@@ -6,6 +6,8 @@ import Navbar from './components/Navbar';
 
 // Core Pages
 import Dashboard from './pages/Dashboard';
+import LiveControlRoom from './pages/LiveControlRoom';
+import PhoneStreams from './pages/PhoneStreams';
 import LiveCameras from './pages/LiveCameras';
 import CameraManagement from './pages/CameraManagement';
 import IntersectionSimulator from './pages/IntersectionSimulator';
@@ -42,6 +44,8 @@ function App() {
               <Routes>
                 {/* Core Operations */}
                 <Route path="/" element={<Dashboard />} />
+                <Route path="/control-room" element={<LiveControlRoom />} />
+                <Route path="/phone-streams" element={<PhoneStreams />} />
                 <Route path="/live" element={<LiveCameras />} />
                 <Route path="/cameras" element={<CameraManagement />} />
                 <Route path="/simulator" element={<IntersectionSimulator />} />

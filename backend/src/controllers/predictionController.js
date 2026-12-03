@@ -44,7 +44,12 @@ exports.getPredictions = async (req, res, next) => {
       list = generated;
     }
 
-    res.json({ success: true, count: list.length, data: list });
+    res.json({
+      success: true,
+      isSimulated: list.every(p => p.modelType === 'EXPONENTIAL_SMOOTHING_SEASONAL'),
+      count: list.length,
+      data: list
+    });
   } catch (err) {
     next(err);
   }

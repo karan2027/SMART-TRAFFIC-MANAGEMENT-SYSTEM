@@ -18,6 +18,10 @@ const greenCorridorRoutes = require('./routes/greenCorridorRoutes');
 const predictionRoutes = require('./routes/predictionRoutes');
 const alertRoutes = require('./routes/alertRoutes');
 const telemetryRoutes = require('./routes/telemetryRoutes');
+const streamRoutes = require('./routes/streamRoutes');
+const liveRoutes = require('./routes/liveRoutes');
+const emergencyRoutes = require('./routes/emergencyRoutes');
+const telemetryController = require('./controllers/telemetryController');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -54,7 +58,7 @@ app.use(cors({
     }
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-token']
 }));
 
 // Body Parsers
@@ -81,6 +85,10 @@ app.use('/api/corridors', greenCorridorRoutes);
 app.use('/api/predictions', predictionRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/telemetry', telemetryRoutes);
+app.use('/api/streams', streamRoutes);
+app.use('/api/live', liveRoutes);
+app.use('/api/emergency', emergencyRoutes);
+app.get('/api/system/health', telemetryController.getSystemHealth);
 
 // System Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -89,6 +97,9 @@ app.get('/api/health', (req, res) => {
     system: 'Advanced Intelligent Traffic Management System (AITMS)',
     version: '3.0.0',
     stage: 'Stage 3: Road Safety, Incident Response & City-Scale Autonomous Mobility',
+    demoMode: process.env.DEMO_MODE === 'true',
+    streamAuthRequired: Boolean(process.env.STREAM_API_TOKEN && process.env.STREAM_API_TOKEN.trim() !== ''),
+    advisoryNotice: 'Recommended signal only. Not connected to real traffic lights.',
     uptime: process.uptime(),
     timestamp: new Date().toISOString()
   });

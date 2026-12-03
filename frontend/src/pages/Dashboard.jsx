@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Car, Zap, Activity, Gauge, AlertTriangle, RefreshCw, Play, BarChart3, TrendingUp } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Car, Zap, Activity, Gauge, AlertTriangle, RefreshCw, Play, BarChart3, TrendingUp, Video, Upload } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, BarChart, Bar, Cell, CartesianGrid, LabelList } from 'recharts';
 import MetricCard from '../components/MetricCard';
 import StatusBadge from '../components/StatusBadge';
 import { useTheme } from '../context/ThemeContext';
-import { getLatestReading, getTrafficSummary, getTrafficReadings, getAnalysisJobs } from '../services/api';
+import { getLatestReading, getTrafficSummary, getTrafficReadings, getAnalysisJobs, getLiveOverview, fetchStreamTicket, withTicket } from '../services/api';
 
 const VEHICLE_COLORS_LIGHT = {
   cars: '#16784A',        // Government Emerald
@@ -28,7 +29,9 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const [videoSrc, setVideoSrc] = useState('/outputs/traffic_road_01_processed.mp4');
+  const [videoSrc, setVideoSrc] = useState(null);
+  const [liveStream, setLiveStream] = useState(null);
+  const [streamTicket, setStreamTicket] = useState(null);
 
   const vehicleColors = theme === 'dark' ? VEHICLE_COLORS_DARK : VEHICLE_COLORS_LIGHT;
 
@@ -38,25 +41,50 @@ const Dashboard = () => {
       else setLoading(true);
       setError(null);
 
-      const [sumRes, jobsRes] = await Promise.all([
+      const [sumRes, jobsRes, ovRes, ticket] = await Promise.all([
         getTrafficSummary({ roadId: 'ROAD001' }).catch(() => ({ success: false })),
-        getAnalysisJobs().catch(() => ({ data: [] }))
+        getAnalysisJobs().catch(() => ({ data: [] })),
+        getLiveOverview().catch(() => ({ success: false })),
+        fetchStreamTicket().catch(() => null)
       ]);
+      if (ticket) setStreamTicket(ticket);
 
-      if (sumRes.success) setSummary(sumRes.data);
+      const activeLive = (ovRes?.data?.streams || []).find((s) => s.status === 'LIVE') || null;
+      setLiveStream(activeLive);
+
+      if (activeLive?.metrics) {
+        const m = activeLive.metrics;
+        const cc = m.classCounts || { cars: 0, motorcycles: 0, buses: 0, trucks: 0 };
+        setSummary({
+          corridorVehicles: m.lineCrossedTotal || m.activeVehicles || 0,
+          totalVehicles: m.lineCrossedTotal || 0,
+          activeInRoi: m.activeVehicles || 0,
+          stationaryVehicles: m.queueCount || 0,
+          averageSpeedKmh: m.averageSpeedKmh,
+          speedStatus: m.speedStatus,
+          averageFlowVehiclesPerHour: m.flowRateVph || 0,
+          currentDensity: m.densityLevel || 'LOW',
+          currentCongestion: m.congestionLevel || 'LOW',
+          corridorCounts: cc,
+          vehicleCounts: cc
+        });
+      } else if (sumRes.success) {
+        setSummary(sumRes.data);
+      }
 
       const activeJobId = sumRes.success && sumRes.data?.jobId ? sumRes.data.jobId : undefined;
+      const targetCamId = activeLive?.cameraId || undefined;
 
       const [latestRes, readRes] = await Promise.all([
-        getLatestReading({ roadId: 'ROAD001', jobId: activeJobId }).catch(() => ({ data: null })),
-        getTrafficReadings({ roadId: 'ROAD001', jobId: activeJobId, limit: 20 }).catch(() => ({ success: false, data: [] }))
+        getLatestReading({ roadId: activeLive ? undefined : 'ROAD001', cameraId: targetCamId, jobId: activeJobId }).catch(() => ({ data: null })),
+        getTrafficReadings({ roadId: activeLive ? undefined : 'ROAD001', cameraId: targetCamId, jobId: activeJobId, limit: 20 }).catch(() => ({ success: false, data: [] }))
       ]);
 
       if (latestRes.data) setLatest(latestRes.data);
       if (readRes.success && readRes.data && readRes.data.length > 0) {
         setReadings(readRes.data);
-      } else if (activeJobId) {
-        const fallbackRead = await getTrafficReadings({ roadId: 'ROAD001', limit: 20 }).catch(() => ({ success: false, data: [] }));
+      } else {
+        const fallbackRead = await getTrafficReadings({ limit: 20 }).catch(() => ({ success: false, data: [] }));
         if (fallbackRead.success) setReadings(fallbackRead.data);
       }
 
@@ -105,6 +133,10 @@ const Dashboard = () => {
 
   return (
     <div>
+      <div className="safety-banner">
+        <span>Research / Demo Prototype: Recommended virtual signal states only — never connected to real traffic-light hardware.</span>
+      </div>
+
       <div className="page-header">
         <div>
           <h2 className="page-title">Corridor Traffic Monitor</h2>
@@ -140,8 +172,12 @@ const Dashboard = () => {
         />
         <MetricCard
           title="Average Speed"
-          value={`${summary?.averageSpeedKmh ?? 0} km/h`}
-          subtext="Calibrated road velocity"
+          value={
+            summary?.averageSpeedKmh === null || summary?.averageSpeedKmh === undefined
+              ? (summary?.speedStatus === 'UNAVAILABLE_UNCALIBRATED' ? 'N/A (Uncalibrated)' : '0 km/h')
+              : `${summary.averageSpeedKmh} km/h`
+          }
+          subtext={summary?.speedStatus === 'UNAVAILABLE_UNCALIBRATED' ? 'Calibrate 2 points for km/h' : 'Calibrated road velocity'}
           icon={Gauge}
           color="var(--brand-teal)"
         />
@@ -177,35 +213,50 @@ const Dashboard = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
             <h3 style={{ fontSize: '0.95rem', fontWeight: '700', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
               <Play size={15} color="var(--brand-primary)" />
-              <span>Camera Stream & Overlays</span>
+              <span>{liveStream ? `Live AI Stream — ${liveStream.name}` : 'Camera Stream & Overlays'}</span>
             </h3>
-            {latest && (
+            {(liveStream || latest) && (
               <span style={{ fontSize: '0.725rem', color: 'var(--status-low-text)', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
-                FEED ACTIVE
+                {liveStream ? `LIVE (${liveStream.fps || 0} FPS)` : 'FEED ACTIVE'}
               </span>
             )}
           </div>
 
           <div className="video-box">
-            <video
-              key={videoSrc}
-              className="video-element"
-              controls
-              autoPlay
-              muted
-              loop
-              playsInline
-              src={videoSrc}
-              onError={(e) => {
-                if (!e.target.src.endsWith('/videos/traffic_road_01.mp4')) {
-                  e.target.src = '/videos/traffic_road_01.mp4';
-                }
-              }}
-            />
+            {liveStream ? (
+              <img
+                src={withTicket(liveStream.annotatedStreamUrl, streamTicket)}
+                alt={`Live AI annotated feed for ${liveStream.name}`}
+                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+              />
+            ) : videoSrc ? (
+              <video
+                key={videoSrc}
+                className="video-element"
+                controls
+                autoPlay
+                muted
+                loop
+                playsInline
+                src={videoSrc}
+              />
+            ) : (
+              <div className="empty-box" style={{ padding: '2rem', minHeight: '220px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' }}>
+                <p style={{ margin: 0 }}>No live camera stream or completed video analysis yet.</p>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <Link to="/phone-streams" className="btn-primary" style={{ textDecoration: 'none', fontSize: '0.78rem' }}>
+                    <Video size={14} /> Connect Live Phone / YouTube
+                  </Link>
+                  <Link to="/analysis" className="btn-secondary" style={{ textDecoration: 'none', fontSize: '0.78rem' }}>
+                    <Upload size={14} /> Analyze Video File
+                  </Link>
+                </div>
+              </div>
+            )}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginTop: '0.65rem', display: 'flex', justifyContent: 'space-between' }}>
-            <span>Virtual line crossing, ByteTrack IDs, & calibrated speed HUD</span>
-            <span style={{ fontFamily: 'var(--font-mono)' }}>Fixed Camera CAM001</span>
+            <span>Virtual line crossing, ByteTrack IDs, &amp; density HUD</span>
+            <span style={{ fontFamily: 'var(--font-mono)' }}>{liveStream ? liveStream.streamId : 'Fixed Camera CAM001'}</span>
           </div>
         </div>
 

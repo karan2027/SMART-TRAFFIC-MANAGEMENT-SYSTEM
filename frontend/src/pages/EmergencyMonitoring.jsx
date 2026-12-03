@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { getJunctionById, triggerEmergencyOverride, clearEmergencyOverride } from '../services/api';
+import { getJunctionById, triggerEmergencyOverride, clearEmergencyOverride, getEmergencyStatus } from '../services/api';
 import { Siren, Shield, CheckCircle, AlertTriangle, RefreshCw, Radio, PlayCircle, StopCircle } from 'lucide-react';
 
 const EmergencyMonitoring = () => {
   const [junction, setJunction] = useState(null);
+  const [emergencyCap, setEmergencyCap] = useState(null);
   const [selectedApproach, setSelectedApproach] = useState('SOUTH');
   const [vehicleType, setVehicleType] = useState('AMBULANCE');
   const [loading, setLoading] = useState(true);
@@ -17,8 +18,12 @@ const EmergencyMonitoring = () => {
 
   const fetchJunction = async () => {
     try {
-      const res = await getJunctionById('JUNC001');
+      const [res, capRes] = await Promise.all([
+        getJunctionById('JUNC001'),
+        getEmergencyStatus().catch(() => null)
+      ]);
       if (res.success) setJunction(res.data);
+      if (capRes?.success) setEmergencyCap(capRes.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -71,6 +76,15 @@ const EmergencyMonitoring = () => {
           <RefreshCw size={14} /> Refresh Status
         </button>
       </div>
+
+      {/* Honest AI Emergency Model Capability Banner */}
+      {emergencyCap && !emergencyCap.emergencyDetectionSupported && (
+        <div className="safety-banner" style={{ marginBottom: '1.25rem' }}>
+          <span>
+            <strong>Automated Camera Emergency Detection: Unavailable</strong> — {emergencyCap.limitationReason} Manual operator priority override simulation below remains active.
+          </span>
+        </div>
+      )}
 
       {/* Emergency Status Banner */}
       <div className={`card p-6 mb-8 border-2 ${

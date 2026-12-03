@@ -48,8 +48,12 @@ def run_e2e_pipeline():
     # 1. Mobile Camera Streaming & Ingestion
     def step_mobile():
         # Test worker lifecycle with local loop
+        video_rel = os.path.join("data", "videos", "traffic_road_01.mp4")
+        if not os.path.exists(video_rel):
+            repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            video_rel = os.path.join(repo_root, "data", "videos", "traffic_road_01.mp4")
         worker = MobileStreamWorker(
-            stream_url="data/videos/traffic_road_01.mp4",
+            stream_url=video_rel,
             camera_id="CAM_MOBILE_TEST"
         )
         worker.start()

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getHazards, reportHazard, resolveHazard, getJunctionById, updatePedestrianSafety } from '../services/api';
+import { getHazards, reportHazard, resolveHazard, getJunctionById, updatePedestrianSafety, getBackendHealth } from '../services/api';
 import { UserCheck, AlertTriangle, ShieldCheck, CheckCircle, RefreshCw, Radio, PlayCircle, StopCircle, ArrowRight } from 'lucide-react';
 
 const AnimalAndPedestrianSafety = () => {
@@ -8,8 +8,10 @@ const AnimalAndPedestrianSafety = () => {
   const [pedestrianWaitingCount, setPedestrianWaitingCount] = useState(3);
   const [crosswalkActive, setCrosswalkActive] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
 
   useEffect(() => {
+    getBackendHealth().then(h => setDemoMode(Boolean(h?.demoMode))).catch(() => {});
     fetchData();
     const interval = setInterval(fetchData, 4000);
     return () => clearInterval(interval);
@@ -107,18 +109,24 @@ const AnimalAndPedestrianSafety = () => {
               </p>
             </div>
             <div className="flex gap-2">
-              <button
-                className="btn-secondary text-xs"
-                onClick={() => handleSimulateCattle('MOVING_CROSSING')}
-              >
-                + Moving Cattle
-              </button>
-              <button
-                className="btn-secondary text-xs"
-                onClick={() => handleSimulateCattle('STATIONARY_OBSTRUCTION')}
-              >
-                + Sitting Cattle
-              </button>
+              {demoMode ? (
+                <>
+                  <button
+                    className="btn-secondary text-xs"
+                    onClick={() => handleSimulateCattle('MOVING_CROSSING')}
+                  >
+                    + SIMULATED Moving Cattle
+                  </button>
+                  <button
+                    className="btn-secondary text-xs"
+                    onClick={() => handleSimulateCattle('STATIONARY_OBSTRUCTION')}
+                  >
+                    + SIMULATED Sitting Cattle
+                  </button>
+                </>
+              ) : (
+                <span className="status-badge moderate">Demo Off (DEMO_MODE=false)</span>
+              )}
             </div>
           </div>
 
@@ -176,16 +184,18 @@ const AnimalAndPedestrianSafety = () => {
                 YOLOv8 Class 0 detection inside zebra crossing polygon.
               </p>
             </div>
-            <button
-              className={`btn text-xs font-bold py-2 px-4 rounded-lg flex items-center gap-1.5 ${
-                crosswalkActive
-                  ? 'bg-red-600 hover:bg-red-700 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              }`}
-              onClick={handleTogglePedestrian}
-            >
-              {crosswalkActive ? 'Release Crosswalk' : 'Simulate Pedestrians in Crosswalk'}
-            </button>
+            {demoMode && (
+              <button
+                className={`btn text-xs font-bold py-2 px-4 rounded-lg flex items-center gap-1.5 ${
+                  crosswalkActive
+                    ? 'bg-red-600 hover:bg-red-700 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                }`}
+                onClick={handleTogglePedestrian}
+              >
+                {crosswalkActive ? 'Release Crosswalk' : 'SIMULATED Pedestrians in Crosswalk'}
+              </button>
+            )}
           </div>
 
           <div className="p-4 bg-canvas-subtle rounded-lg border border-subtle mb-4">

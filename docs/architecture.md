@@ -1,65 +1,47 @@
-# System Architecture & Design — Intelligent Traffic Management System (Stage 1)
+# System Architecture & Design — AITMS & Multi-Phone Streaming
 
-## 1. High-Level Architecture Overview
+> **Safety Warning:** Recommended virtual signal states only. Never connected to real traffic-light hardware.
 
-Stage 1 implements a decoupled 3-tier architecture:
-
-```text
-               +----------------------------------+
-               |        REACT DASHBOARD UI        |
-               | (Vite, React Router, Recharts)   |
-               +----------------+-----------------+
-                                |
-                                | REST APIs
-                                v
-               +----------------+-----------------+
-               |       NODE.JS EXPRESS BACKEND    |
-               |     (Mongoose / Mongo DB)        |
-               +----------------+-----------------+
-                                |
-                                | Child Process / HTTP API
-                                v
-               +----------------+-----------------+
-               |      PYTHON AI COMPUTER VISION   |
-               |   (OpenCV, YOLOv8, ByteTrack)    |
-               +----------------------------------+
-```
-
-## 2. Computer Vision Pipeline
+## 1. High-Level 3-Tier Architecture
 
 ```text
-Input Video (.mp4/.avi/.mov)
-    |
-    v
-Video Processing & Validation (OpenCV frame extraction, FPS, resolution check)
-    |
-    v
-YOLOv8 Detection (Vehicle detection: Car, Motorcycle, Bus, Truck)
-    |
-    v
-Multi-Object Tracker (ByteTrack persistent track_id association)
-    |
-    v
-ROI Polygon & Virtual Counting Line Crossing (Intersection test & unique track_id counter)
-    |
-    v
-Direction Analysis (Vector cross product classification: Direction A vs Direction B)
-    |
-    v
-Calibrated Speed Estimator (2-point perspective calibration pixel-to-meter conversion)
-    |
-    v
-Traffic Analytics Engine (Traffic Flow Rate vph, Density level, Congestion level classification)
-    |
-    v
-Output Generators (Annotated output video with HUD + Summary JSON + MongoDB Persistence)
++------------------------------------------------------------------+
+|                   ANDROID PHONES / CCTV / TEST                   |
+|  Mode A (PULL): IP Webcam / DroidCam HTTP MJPEG or RTSP          |
+|  Mode B (PUSH): Larix Broadcaster -> MediaMTX -> RTSP Pull       |
++---------------------------------+--------------------------------+
+                                  |
+                                  v
++------------------------------------------------------------------+
+|                  PYTHON AI ENGINE (FastAPI :8000)                |
+|  - MobileStreamWorker per stream (latest frame, backoff 1..30s)  |
+|  - Shared YOLOv8n (Lock-guarded) + ByteTrack per stream          |
+|  - Adaptive Frame-Skip Degrade (target FPS vs CPU load)          |
+|  - Connected Detectors: Emergency, Accident, Animal, Pedestrian, |
+|    Violation, Experimental HSV Signal Light Reader (ANPR OFF)    |
+|  - AdaptiveSignalController (N>=1 approaches, anti-starvation,   |
+|    emergency hold, stream fail-safe, standalone advisory mode)   |
++---------------------------------+--------------------------------+
+                                  | HTTP REST + MJPEG Proxy
+                                  v
++------------------------------------------------------------------+
+|                 NODE.JS EXPRESS BACKEND (:5000)                  |
+|  - Auth (STREAM_API_TOKEN) + Rate Limiting + SSRF URL Guard      |
+|  - MongoDB / In-Memory Fallback (Camera, Road, Junction,         |
+|    TrafficReading, SignalDecision audit logs)                    |
+|  - Real-Time SSE (/api/live/events) & MJPEG Stream Proxy         |
++---------------------------------+--------------------------------+
+                                  | SSE (1s) + REST + MJPEG
+                                  v
++------------------------------------------------------------------+
+|                   REACT DASHBOARD UI (:3000)                     |
+|  - Live Control Room (multi-phone grid, signals, alerts, SSE)    |
+|  - Phone Streams (setup, real probe/snapshot, canvas calibration)|
+|  - Video Analysis, Analytics, History, Safety & Admin Pages      |
++------------------------------------------------------------------+
 ```
 
-## 3. Road-to-City Hierarchy Vision
+## 2. Offline Video vs. Live Multi-Phone Pipeline
 
-Stage 1 establishes the foundational schema supporting future multi-scale expansion:
-
-```text
-Stage 1: Road (ROAD001) -> Camera (CAM001) -> TrafficReading
-Future : City -> Zone -> Junction -> Road -> Camera -> TrafficReading
-```
+- **Offline Video (`ai-engine/video/processor.py`):** Reads `.mp4/.avi/.mov`, runs YOLOv8 + ByteTrack + counting line + speed estimator + traffic analyzer, transcodes annotated output to H.264 MP4 via FFmpeg, and writes summary JSON.
+- **Live Multi-Phone (`ai-engine/video/multi_stream_manager.py`):** Dynamically manages `1..N` concurrent `MobileStreamWorker` threads, drops stale frames to bound latency, shares one YOLOv8 model across threads with a lock, feeds per-stream metrics into per-junction `AdaptiveSignalController` state machines, and serves annotated MJPEG previews + real-time decisions.

@@ -1,87 +1,110 @@
-# CorridorFlow AI — Smart Traffic Management System
+# SMART-TRAFFIC-MANAGEMENT-SYSTEM (CorridorFlow AI + AITMS)
 
-A production-grade, **Hybrid Edge + Cloud** Smart Traffic Management System built with zero-build-overhead modular ES6 JavaScript, Vercel Serverless Functions, Gemini Cloud AI forecasting, and WCAG 2.1 AA accessibility.
-
----
-
-## Chosen Vertical & Personas
-
-- **Vertical**: Urban Arterial & Corridor Traffic Operations
-- **Primary Personas**:
-  1. **Traffic Control Operators (TCOs)** — Monitor multi-junction queue lengths, adjust routing policies (`Auto Hybrid`, `Force Edge`, `Force Cloud AI`), and dispatch incident advisories.
-  2. **Emergency Responders (EMS / Fire)** — Require deterministic, zero-latency green-corridor preemption without waiting on cloud round-trips.
-  3. **Daily Commuters** — Benefit from reduced intersection wait times, smoother green-wave progression, and lower fuel/CO2 emissions.
+> **SAFETY WARNING:** This is a **research and demonstration prototype**, not a certified traffic signal controller. All signal states (`GREEN` / `YELLOW` / `RED`) are **advisory / recommended virtual decisions** only. This software must **never** be connected to real traffic-light hardware or street cabinets.
 
 ---
 
-## Problem Statement -> Solution Mapping
+## Repository Layout
 
-| Requirement | Implementation | Key Files |
-| :--- | :--- | :--- |
-| Adaptive Urban Signal Control | Queue-weighted green-wave timing with progressive offsets and fail-safe flash | [`src/trafficEngine.js`](src/trafficEngine.js), [`src/config.js`](src/config.js) |
-| Emergency Vehicle Preemption | Instant deterministic Edge override locking EMS green corridor (`60s` NS green, `6s` offsets) | [`src/router.js`](src/router.js), [`src/trafficEngine.js`](src/trafficEngine.js) |
-| Hybrid Edge + Cloud Efficiency | Local Edge handles normal/EMS/offline loads (`0 B` egress); Cloud AI invoked only for multi-junction complexity | [`src/router.js`](src/router.js), [`src/utils.js`](src/utils.js) |
-| Bounded Caching & Resilience | LRU-style `BoundedCache` + fallback chain: Cache -> Edge -> `/api/analyze` -> Edge Fallback | [`src/utils.js`](src/utils.js), [`src/trafficEngine.js`](src/trafficEngine.js) |
-| Secure Cloud AI Proxy | Vercel serverless function with `POST`-only, per-IP rate limiting, `AbortController`, and input bounds | [`api/analyze.js`](api/analyze.js), [`vercel.json`](vercel.json), [`SECURITY.md`](SECURITY.md) |
-| Accessible Operator Dashboard | Semantic landmarks, `aria-live="polite"`, `>= 44px` targets, `prefers-reduced-motion`, XSS-safe `textContent` | [`index.html`](index.html), [`styles.css`](styles.css), [`src/ui.js`](src/ui.js) |
-| Automated Verification | Vitest + `jsdom` + `@vitest/coverage-v8` unit & integration suites | [`tests/`](tests/) |
+This repository contains **two distinct projects**:
 
----
-
-## Hybrid Edge + Cloud Decision Logic
-
-`decideRoute()` in `src/router.js` evaluates corridor context in strict priority order:
-
-1. **Connectivity Check**: If `!navigator.onLine` or **Simulate Offline Backhaul** is enabled -> **Edge** (`OFFLINE_EDGE`, `0 B` egress).
-2. **Emergency Preemption**: If any junction reports `hasEmergency` or incident notes match EMS/fire/ambulance -> **Edge** (`EMERGENCY_PREEMPTION`, zero network latency).
-3. **Operator Policy Override**: `Force Edge` -> **Edge** (`POLICY_FORCE_EDGE`); `Force Cloud AI` -> **Cloud** (`POLICY_FORCE_CLOUD`).
-4. **Auto Hybrid Complexity Gate**: Escalates to **Cloud AI** (`MULTI_CORRIDOR_COMPLEXITY`) only when `>= 2` junctions exceed `22` queued vehicles, a signal fault occurs, or complex weather/accident notes are entered. Otherwise runs locally on **Edge** (`LOCAL_OPTIMAL_EDGE`).
+1. **CorridorFlow AI (Repository Root):** A zero-build static web application (`index.html`, `styles.css`, `src/`, `api/analyze.js`, `tests/`, `vercel.json`, root `package.json`). Simulates a 4-junction arterial corridor, decides Edge vs. Cloud AI routing, handles emergency preemption, and proxies optional Gemini API forecasting on Vercel.
+2. **AITMS — Advanced Intelligent Traffic Management System (`ai-engine/` + `backend/` + `frontend/`):** A 3-tier full-stack computer-vision & multi-phone traffic monitoring platform:
+   - `ai-engine/`: Python FastAPI + OpenCV + YOLOv8 + ByteTrack + Adaptive Signal Decision Engine.
+   - `backend/`: Node.js + Express + Mongoose REST & SSE API (with automatic in-memory fallback when MongoDB is unavailable).
+   - `frontend/`: React + Vite operations dashboard (20 pages including **Live Control Room** and **Phone Streams**).
+   - `deploy/mediamtx/`: MediaMTX config & guide for online mobile-data streaming via Larix Broadcaster.
+   - `tools/fake_phone_streams/`: Local HTTP MJPEG & RTMP test generator (`python tools/fake_phone_streams/run.py --count 4`).
+   - `docs/`: Technical docs, audit & changelog (`docs/AUDIT_AND_CHANGELOG.md`), archived reports, and screenshots.
 
 ---
 
-## Architecture Diagram
+## Quick Start — AITMS (Full-Stack + Multi-Phone Live Streaming)
 
-```mermaid
-flowchart TD
-    UI["Accessible Dashboard UI (index.html + src/ui.js)"] --> Main["App Controller (src/main.js)"]
-    Main --> Sim["Scenario Simulator & Telemetry (src/simulator.js)"]
-    Main --> Router["Hybrid Decision Engine (src/router.js)"]
-    Router -->|Offline / EMS / Low Load / Force Edge| Edge["Deterministic Edge Engine (src/trafficEngine.js)"]
-    Router -->|Multi-Junction Complexity / Force Cloud| Cache{"Bounded LRU Cache (src/utils.js)"}
-    Cache -->|Hit: 0 B Egress| UI
-    Cache -->|Miss| Proxy["Vercel Serverless Proxy (api/analyze.js)"]
-    Proxy -->|Rate Limit + Validation + AbortController| Gemini["Gemini 2.5 Flash API"]
-    Gemini -->|Advisory JSON| Cache
-    Proxy -->|Timeout / 5xx / Offline| Fallback["Edge Fallback Rules"]
-    Edge --> UI
-    Fallback --> UI
+### Prerequisites
+- **Python** 3.10–3.13, **Node.js** >= 20, **FFmpeg** on `PATH`
+- Optional: MongoDB (automatically falls back to in-memory storage if MongoDB is not running)
+
+### 1. Configure Environment
+```bash
+cp .env.example .env
+# Edit .env:
+#   DEMO_MODE=false                 (keep false for real-data-only mode; true enables demo generators)
+#   STREAM_API_TOKEN=my-secret      (optional token protecting stream write routes)
 ```
 
----
-
-## Assumptions Made
-
-- **Corridor Topology**: Models a 4-junction arterial corridor (`MG Road & 1st Ave`, `Central Civic Square`, `Tech Park Junction`, `Ring Road Bypass`) with `320m` nominal spacing for green-wave offset calculation.
-- **Zero-Build Deployment**: Uses native browser ES6 modules (`"type": "module"`) so the app deploys directly on Vercel without a bundler step, while keeping strict CSP (`script-src 'self'`).
-- **Rate Limiter Scope**: `api/analyze.js` uses an in-memory per-IP `Map` suitable for single-instance serverless warm containers; for multi-region distributed enforcement, an external store (e.g., Upstash Redis) can be plugged into `checkRateLimit`.
-
----
-
-## Running Locally & Testing
-
+### 2. Generate Sample Test Video (If Running Without a Live Camera)
 ```bash
-# 1. Install devDependencies (Vitest, jsdom, coverage-v8)
+python data/create_sample_video.py
+```
+
+### 3. Install & Run AI Engine (Terminal 1)
+```bash
+cd ai-engine
+pip install -r requirements.txt
+python main.py --server --port 8000
+```
+
+### 4. Install & Run Backend API (Terminal 2)
+```bash
+cd backend
 npm install
-
-# 2. Configure environment (optional for local static preview; required for /api/analyze)
-cp .env.example .env.local
-
-# 3. Run unit & integration tests
-npm test
-
-# 4. Run tests with V8 coverage report
-npm run test:coverage
-
-# 5. Serve locally
 npm start
 ```
+
+### 5. Install & Run React Dashboard (Terminal 3)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open **`http://localhost:3000`** and navigate to **Phone Streams**, **Live Monitoring**, or **Live Control Room** in the sidebar.
+
+### 6. Test Without Real Phones (Fake Phone Streams)
+```bash
+python tools/fake_phone_streams/run.py --count 4
+```
+This serves looping video feeds at `http://127.0.0.1:8081/video` .. `8084/video` that you can register in **Phone Streams**.
+
+---
+
+## Live Streaming Modes (Phone Camera & YouTube Live)
+
+### Mode A: Same Wi-Fi / Mobile Hotspot / Tailscale (IP Webcam / DroidCam / Android IP Camera)
+1. Install **IP Webcam**, **DroidCam**, or **Android IP Camera (DigitallyRefined)** on Android.
+2. Connect phone and laptop to the same Wi-Fi/hotspot or Tailscale network.
+3. Open **Phone Streams** (`http://localhost:3000/phone-streams`), enter your phone's IP and port (e.g. `8080` or `4444`), click **Verify IP Webcam Endpoints**, inspect the calibration snapshot, and click **Register & Watch Live**.
+   - Supported URLs: `http://<ip>:8080/video`, `https://<ip>:4444/video/mjpeg`, `rtsps://<ip>:8554/live`, `rtsp://...`.
+
+### Mode B: Live YouTube Traffic Cam URL
+1. Paste any public live YouTube traffic camera URL (`https://www.youtube.com/watch?v=...` or `https://youtube.com/live/...`) into **Verify IP Webcam Endpoints** or **Stream URL** on **Phone Streams**.
+2. `ai-engine` resolves the stream URL via `yt-dlp` (included in `ai-engine/requirements.txt`) and runs live YOLOv8 + ByteTrack detection and counting.
+
+### Mode C: Mobile Data / Online Across Networks (PUSH via MediaMTX)
+1. Deploy MediaMTX using [`deploy/mediamtx/mediamtx.yml`](deploy/mediamtx/mediamtx.yml) (see [`deploy/mediamtx/README.md`](deploy/mediamtx/README.md)).
+2. Install **Larix Broadcaster** on each phone and push RTMP to `rtmp://<server-ip>:1935/road1`, `/road2`, etc.
+3. Register each stream in **Phone Streams** with protocol `RTMP via MediaMTX` and pull URL `rtsp://<server-ip>:8554/road1`.
+
+---
+
+## Quick Start — CorridorFlow AI (Root Static App)
+
+```bash
+npm install
+npm test
+npm start
+```
+See `tests/` for the 27 Vitest unit and integration tests.
+
+---
+
+## Current Limitations (Honest Summary)
+
+- **Advisory Only:** Virtual signal outputs (`GREEN` / `YELLOW` / `RED`) are recommendations only; no hardware relay interface exists.
+- **CPU Performance:** On a 4-core CPU without GPU, YOLOv8n processes ~5–6.7 FPS per stream across 1–8 streams using adaptive frame skipping.
+- **ANPR OCR Disabled:** `anpr_detector.py` only validates Indian plate syntax (`^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$`) and does not run real OCR in live video (`anpr: false` in `config.yaml`).
+- **Heuristic Detectors:** Emergency vehicle detection uses HSV color ratios (which can false-trigger on plain red/blue cars); environmental savings and Holt predictions use assumed/heuristic parameters unless fed long-term real counts.
+- **No User Accounts:** Stream write operations use a shared `STREAM_API_TOKEN`, but there is no multi-user login/RBAC yet.
+- **Single-Stream Calibration Defaults:** Speed accuracy requires 2-point distance calibration per camera; uncalibrated streams are marked `(Est)`.
+
+See [`docs/limitations.md`](docs/limitations.md) and [`docs/AUDIT_AND_CHANGELOG.md`](docs/AUDIT_AND_CHANGELOG.md) for the complete audit, test results, and roadmap.

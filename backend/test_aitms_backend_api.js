@@ -315,7 +315,100 @@ async function runTests() {
         if (res.status !== 200 || !res.data.data.cumulative.totalCo2PreventedKg) throw new Error('Environmental metrics missing');
 
         res = await request({ hostname: 'localhost', port: PORT, path: '/api/telemetry/system-health', method: 'GET' });
-        if (res.status !== 200 || !res.data.data.edgeAiDeployment) throw new Error('System health missing');
+        if (res.status !== 200 || !res.data.data.aiEngine || !res.data.data.host || !res.data.data.database) {
+          throw new Error('System health payload missing expected fields');
+        }
+      });
+
+      // 14. Junction Phase Switching, Emergency Override & Safety Conflict Invariant (merged from test_stage2_step1.js)
+      await test('Junction Signal Phase, Emergency Override & Conflict Invariant', async () => {
+        // Switch green to EAST
+        let res = await request({
+          hostname: 'localhost', port: PORT, path: '/api/junctions/JUNC001/phase', method: 'PUT',
+          headers: { 'Content-Type': 'application/json' }
+        }, {
+          activeDirection: 'EAST',
+          phaseState: 'GREEN_ACTIVE',
+          allocatedGreenSeconds: 30,
+          remainingSeconds: 30
+        });
+        if (res.status !== 200) throw new Error(`Phase update failed: ${res.status}`);
+        const eastApp = res.data.data.approaches.find(a => a.direction === 'EAST');
+        const northApp = res.data.data.approaches.find(a => a.direction === 'NORTH');
+        if (eastApp.signalState !== 'GREEN' || northApp.signalState !== 'RED') {
+          throw new Error('EAST should be GREEN and NORTH should be RED');
+        }
+
+        // Trigger emergency corridor on SOUTH
+        res = await request({
+          hostname: 'localhost', port: PORT, path: '/api/junctions/JUNC001/emergency', method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        }, { approach: 'SOUTH', vehicleType: 'AMBULANCE', triggeredBy: 'AI_DETECTION' });
+        if (res.status !== 200 || res.data.data.operatingMode !== 'EMERGENCY_OVERRIDE') {
+          throw new Error('Emergency override activation failed');
+        }
+        const southApp = res.data.data.approaches.find(a => a.direction === 'SOUTH');
+        const otherApps = res.data.data.approaches.filter(a => a.direction !== 'SOUTH');
+        if (southApp.signalState !== 'GREEN' || otherApps.some(a => a.signalState !== 'RED')) {
+          throw new Error('Emergency preemption did not isolate SOUTH=GREEN and others=RED');
+        }
+
+        // Clear emergency override
+        res = await request({
+          hostname: 'localhost', port: PORT, path: '/api/junctions/JUNC001/emergency/clear', method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        if (res.status !== 200 || res.data.data.operatingMode !== 'ADAPTIVE' || res.data.data.emergencyOverride.isActive !== false) {
+          throw new Error('Emergency clear failed to restore ADAPTIVE mode');
+        }
+
+        // Reject multiple conflicting GREENs
+        res = await request({
+          hostname: 'localhost', port: PORT, path: '/api/junctions/JUNC001/phase', method: 'PUT',
+          headers: { 'Content-Type': 'application/json' }
+        }, {
+          activeDirection: 'NORTH',
+          phaseState: 'GREEN_ACTIVE',
+          signalStates: { NORTH: 'GREEN', EAST: 'GREEN', SOUTH: 'RED', WEST: 'RED' }
+        });
+        if (res.status !== 400 || res.data.errorCode !== 'CONFLICTING_SIGNALS') {
+          throw new Error('Conflicting GREEN signals were not rejected with 400 CONFLICTING_SIGNALS');
+        }
+      });
+
+      // 15. Live Traffic, System Health Alias & Honest Emergency Endpoints
+      await test('Live Traffic, System Health Alias & Emergency Endpoints', async () => {
+        let res = await request({ hostname: 'localhost', port: PORT, path: '/api/system/health', method: 'GET' });
+        if (res.status !== 200 || !res.data.data.aiEngine) throw new Error('/api/system/health failed');
+
+        res = await request({ hostname: 'localhost', port: PORT, path: '/api/traffic/live', method: 'GET' });
+        if (res.status !== 200 || !res.data.data.summary || !Array.isArray(res.data.data.streams)) {
+          throw new Error('/api/traffic/live failed');
+        }
+
+        res = await request({ hostname: 'localhost', port: PORT, path: '/api/emergency/status', method: 'GET' });
+        if (res.status !== 200 || typeof res.data.data.emergencyDetectionSupported !== 'boolean') {
+          throw new Error('/api/emergency/status failed');
+        }
+
+        res = await request({ hostname: 'localhost', port: PORT, path: '/api/emergency/events', method: 'GET' });
+        if (res.status !== 200 || !Array.isArray(res.data.data)) {
+          throw new Error('/api/emergency/events failed');
+        }
+      });
+
+      // 16. RTSPS & YouTube Live Stream Security + Registration Acceptance
+      await test('Stream URL Guard accepts rtsps:// and youtube.com URLs', async () => {
+        const { isSafeStreamUrl } = require('./src/middleware/streamSecurity');
+        if (!isSafeStreamUrl('rtsps://100.79.95.14:8554/live')) {
+          throw new Error('isSafeStreamUrl rejected valid rtsps:// URL');
+        }
+        if (!isSafeStreamUrl('https://www.youtube.com/watch?v=test12345')) {
+          throw new Error('isSafeStreamUrl rejected valid YouTube URL');
+        }
+        if (isSafeStreamUrl('http://169.254.169.254/latest/meta-data')) {
+          throw new Error('isSafeStreamUrl should block cloud metadata URL');
+        }
       });
 
       console.log('\n=============================================================');

@@ -11,13 +11,31 @@ class VehicleTracker:
     Fallback: Euclidean Centroid Distance Association for custom detections.
     """
 
-    def __init__(self, model, tracker_config="bytetrack.yaml", conf_thresh=0.35, iou_thresh=0.45, target_classes=None):
+    def __init__(
+        self,
+        model,
+        tracker_config="bytetrack.yaml",
+        conf_thresh=0.35,
+        iou_thresh=0.45,
+        target_classes=None,
+        allow_motion_fallback=True,
+        imgsz=None
+    ):
         self.model = model
         self.tracker_config = tracker_config
         self.conf_thresh = conf_thresh
         self.iou_thresh = iou_thresh
         self.target_classes = target_classes or [2, 3, 5, 7]
-        self.COCO_CLASS_NAMES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+        self.allow_motion_fallback = bool(allow_motion_fallback)
+        self.imgsz = int(imgsz) if imgsz else None
+        model_names = getattr(model, "names", None) or {}
+        self.COCO_CLASS_NAMES = {
+            cid: str(model_names.get(cid, fallback))
+            for cid, fallback in {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}.items()
+        }
+        for cid in self.target_classes:
+            if cid not in self.COCO_CLASS_NAMES and cid in model_names:
+                self.COCO_CLASS_NAMES[cid] = str(model_names[cid])
 
         # Centroid tracker fallback state
         self.next_fallback_id = 100
@@ -125,7 +143,7 @@ class VehicleTracker:
 
         # Try YOLO ByteTrack first
         try:
-            results = self.model.track(
+            track_kwargs = dict(
                 source=frame,
                 persist=True,
                 tracker=self.tracker_config,
@@ -134,6 +152,9 @@ class VehicleTracker:
                 classes=self.target_classes,
                 verbose=False
             )
+            if self.imgsz:
+                track_kwargs["imgsz"] = self.imgsz
+            results = self.model.track(**track_kwargs)
 
             if results and len(results) > 0 and results[0].boxes is not None and len(results[0].boxes) > 0:
                 boxes = results[0].boxes
@@ -167,6 +188,9 @@ class VehicleTracker:
         # If external detections were provided, track them
         if input_detections and len(input_detections) > 0:
             return self._track_centroid(input_detections)
+
+        if not self.allow_motion_fallback:
+            return tracked_objects
 
         # Motion blob fallback for synthetic / animated traffic streams (e.g., top-down simulations)
         if not hasattr(self, 'bg_subtractor') or self.bg_subtractor is None:

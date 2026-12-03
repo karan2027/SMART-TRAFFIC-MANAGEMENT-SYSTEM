@@ -1,4 +1,5 @@
 const DBStore = require('../services/dbStore');
+const { collectLiveOverview } = require('./streamController');
 
 // Security helper: Validate alphanumeric identifier
 const isValidId = (val) => typeof val === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(val);
@@ -187,6 +188,85 @@ exports.getSummary = async (req, res, next) => {
         currentDensity: latest.densityLevel || 'LOW',
         currentCongestion: latest.congestionLevel || 'LOW',
         readingsCount: readings.length
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getLiveTraffic = async (req, res, next) => {
+  try {
+    const overview = await collectLiveOverview();
+    const { cameraId, roadId } = req.query;
+    let streams = overview.streams || [];
+    if (cameraId) {
+      if (!isValidId(cameraId)) {
+        return res.status(400).json({ success: false, message: 'Invalid cameraId parameter format', errorCode: 'INVALID_PARAM' });
+      }
+      streams = streams.filter(s => s.cameraId === cameraId || s.streamId === cameraId);
+    }
+    if (roadId) {
+      if (!isValidId(roadId)) {
+        return res.status(400).json({ success: false, message: 'Invalid roadId parameter format', errorCode: 'INVALID_PARAM' });
+      }
+      streams = streams.filter(s => s.roadId === roadId);
+    }
+
+    const mapped = streams.map(s => {
+      const m = s.metrics || {};
+      return {
+        streamId: s.streamId,
+        cameraId: s.cameraId,
+        roadId: s.roadId,
+        roadName: s.roadName,
+        junctionId: s.junctionId,
+        approach: s.approach,
+        status: s.status || 'STOPPED',
+        fps: s.fps ?? 0,
+        processingFps: m.processingFps ?? 0,
+        activeVehicles: m.activeVehicles ?? 0,
+        queueCount: m.queueCount ?? 0,
+        lineCrossedTotal: m.lineCrossedTotal ?? 0,
+        intervalCount: m.intervalCount ?? 0,
+        vehiclesPerMinute: m.vehiclesPerMinute ?? 0,
+        classCounts: m.classCounts || { cars: 0, motorcycles: 0, buses: 0, trucks: 0 },
+        densityLevel: m.densityLevel || 'LOW',
+        congestionLevel: m.congestionLevel || 'LOW',
+        averageSpeedKmh: m.averageSpeedKmh ?? null,
+        speedStatus: m.speedStatus || 'UNAVAILABLE_UNCALIBRATED',
+        flowRateVph: m.flowRateVph ?? 0,
+        detections: m.detections || [],
+        lastFrameAt: s.lastFrameAt || null,
+        updatedAt: m.updatedAt || null
+      };
+    });
+
+    const summary = mapped.reduce((acc, s) => {
+      if (s.status === 'LIVE') acc.liveStreamCount += 1;
+      acc.totalActiveVehicles += s.activeVehicles;
+      acc.totalQueueCount += s.queueCount;
+      acc.totalLineCrossed += s.lineCrossedTotal;
+      acc.totalVehiclesPerMinute += s.vehiclesPerMinute;
+      return acc;
+    }, {
+      totalStreams: mapped.length,
+      liveStreamCount: 0,
+      totalActiveVehicles: 0,
+      totalQueueCount: 0,
+      totalLineCrossed: 0,
+      totalVehiclesPerMinute: 0
+    });
+
+    res.json({
+      success: true,
+      data: {
+        aiEngineOnline: overview.aiEngineOnline,
+        modelCapabilities: overview.modelCapabilities,
+        summary,
+        streams: mapped,
+        recentErrors: overview.recentErrors || [],
+        timestamp: overview.timestamp
       }
     });
   } catch (err) {

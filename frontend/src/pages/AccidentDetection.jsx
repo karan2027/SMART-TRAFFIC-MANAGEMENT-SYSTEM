@@ -4,7 +4,8 @@ import {
   verifyAndDispatchIncident,
   markIncidentFalsePositive,
   getNearbyOfficers,
-  reportIncident
+  reportIncident,
+  getBackendHealth
 } from '../services/api';
 import {
   AlertTriangle,
@@ -28,6 +29,11 @@ const AccidentDetection = () => {
   const [showVerifyModal, setShowVerifyModal] = useState(false);
   const [countdown, setCountdown] = useState(30);
   const [operatorNotes, setOperatorNotes] = useState('');
+  const [demoMode, setDemoMode] = useState(false);
+
+  useEffect(() => {
+    getBackendHealth().then(h => setDemoMode(Boolean(h?.demoMode))).catch(() => {});
+  }, []);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -129,6 +135,7 @@ const AccidentDetection = () => {
 
   // Demo injection helper to test live in UI
   const handleSimulateAccident = async () => {
+    if (!demoMode) return;
     try {
       await reportIncident({
         junctionId: 'JUNC001',
@@ -158,9 +165,13 @@ const AccidentDetection = () => {
             Stage 3 Two-Stage Perception Pipeline: Kinematic Deceleration & IoU Heuristic, 10-15s Evidence Ring Buffer, and 2.5km Geospatial Officer Dispatch.
           </p>
         </div>
-        <button className="btn-danger flex items-center gap-2" onClick={handleSimulateAccident}>
-          <Flame size={16} /> Simulate Test Collision Event
-        </button>
+        {demoMode ? (
+          <button className="btn-danger flex items-center gap-2" onClick={handleSimulateAccident}>
+            <Flame size={16} /> SIMULATED Test Collision Event
+          </button>
+        ) : (
+          <span className="status-badge moderate">Demo Generator Off (DEMO_MODE=false)</span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

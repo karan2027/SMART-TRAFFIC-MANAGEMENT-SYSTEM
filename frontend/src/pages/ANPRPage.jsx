@@ -97,7 +97,7 @@ const ANPRPage = () => {
         <div className="p-4 border-b border-subtle flex justify-between items-center">
           <div className="flex items-center gap-3">
             <h3 className="font-bold text-base">Detected Vehicle License Plates ({filtered.length})</h3>
-            <span className="badge badge-emerald text-xs">Live OCR Stream Active</span>
+            <span className="badge badge-amber text-xs">SIMULATED / Format Validator Only (OCR Off)</span>
           </div>
           <div className="flex items-center gap-2">
             <Search size={14} className="text-muted" />

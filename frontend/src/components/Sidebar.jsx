@@ -16,7 +16,11 @@ import {
   Bell,
   BarChart2,
   Cpu,
-  Activity
+  Activity,
+  Smartphone,
+  Upload,
+  MapPin,
+  Clock
 } from 'lucide-react';
 
 const Sidebar = () => {
@@ -39,6 +43,18 @@ const Sidebar = () => {
             <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')}>
               <LayoutDashboard size={17} />
               <span>Main Dashboard</span>
+            </NavLink>
+          </li>
+          <li className="nav-item">
+            <NavLink to="/control-room" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <Radio size={17} />
+              <span>Live Control Room</span>
+            </NavLink>
+          </li>
+          <li className="nav-item">
+            <NavLink to="/phone-streams" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <Smartphone size={17} />
+              <span>Phone Streams</span>
             </NavLink>
           </li>
           <li className="nav-item">
@@ -126,9 +142,27 @@ const Sidebar = () => {
         <div className="nav-group-title">AUDIT & SYSTEM</div>
         <ul className="nav-list">
           <li className="nav-item">
+            <NavLink to="/analysis" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <Upload size={17} />
+              <span>Video Analysis</span>
+            </NavLink>
+          </li>
+          <li className="nav-item">
             <NavLink to="/analytics" className={({ isActive }) => (isActive ? 'active' : '')}>
               <BarChart2 size={17} />
               <span>Analytics & Reports</span>
+            </NavLink>
+          </li>
+          <li className="nav-item">
+            <NavLink to="/history" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <Clock size={17} />
+              <span>Analysis History</span>
+            </NavLink>
+          </li>
+          <li className="nav-item">
+            <NavLink to="/roads" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <MapPin size={17} />
+              <span>Corridor Roads</span>
             </NavLink>
           </li>
           <li className="nav-item">

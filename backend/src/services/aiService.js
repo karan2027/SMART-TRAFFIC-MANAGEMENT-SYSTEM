@@ -6,9 +6,13 @@ const fs = require('fs');
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
 class AIService {
+  static getBaseUrl() {
+    return process.env.AI_SERVICE_URL || AI_SERVICE_URL;
+  }
+
   static async checkHealth() {
     try {
-      const response = await axios.get(`${AI_SERVICE_URL}/health`, { timeout: 3000 });
+      const response = await axios.get(`${this.getBaseUrl()}/health`, { timeout: 3000 });
       return response.data;
     } catch (err) {
       return {
@@ -18,6 +22,89 @@ class AIService {
         error: err.message
       };
     }
+  }
+
+  static async probeStream({ url, username = null, password = null, timeoutSeconds = 4.0 }) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams/probe`, {
+      url,
+      username,
+      password,
+      timeoutSeconds
+    }, { timeout: Math.max(5000, timeoutSeconds * 1000 + 2000), maxRedirects: 0 });
+    return response.data;
+  }
+
+  static async probeSnapshot({ url, username = null, password = null, timeoutSeconds = 4.0 }) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams/probe-snapshot.jpg`, {
+      url,
+      username,
+      password,
+      timeoutSeconds
+    }, { responseType: 'arraybuffer', timeout: Math.max(5000, timeoutSeconds * 1000 + 2000), maxRedirects: 0 });
+    return response.data;
+  }
+
+  static async registerStream(payload) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams`, payload, { timeout: 10000 });
+    return response.data;
+  }
+
+  static async removeStream(streamId) {
+    const response = await axios.delete(`${this.getBaseUrl()}/streams/${encodeURIComponent(streamId)}`, { timeout: 5000 });
+    return response.data;
+  }
+
+  static async startStream(streamId) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams/${encodeURIComponent(streamId)}/start`, {}, { timeout: 10000 });
+    return response.data;
+  }
+
+  static async stopStream(streamId) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams/${encodeURIComponent(streamId)}/stop`, {}, { timeout: 5000 });
+    return response.data;
+  }
+
+  static async getStreamStatus(streamId) {
+    const response = await axios.get(`${this.getBaseUrl()}/streams/${encodeURIComponent(streamId)}/status`, { timeout: 3000 });
+    return response.data;
+  }
+
+  static async getStreamSnapshot(streamId) {
+    const response = await axios.get(`${this.getBaseUrl()}/streams/${encodeURIComponent(streamId)}/snapshot.jpg`, {
+      responseType: 'arraybuffer',
+      timeout: 5000
+    });
+    return response.data;
+  }
+
+  static async getLiveOverview() {
+    const response = await axios.get(`${this.getBaseUrl()}/live/overview`, { timeout: 6000 });
+    return response.data;
+  }
+
+  static async getJunctionDecision(junctionId) {
+    const response = await axios.get(`${this.getBaseUrl()}/junctions/${encodeURIComponent(junctionId)}/decision`, { timeout: 3000 });
+    return response.data;
+  }
+
+  static async discoverTailscale() {
+    const response = await axios.get(`${this.getBaseUrl()}/streams/discover-tailscale`, { timeout: 6000 });
+    return response.data;
+  }
+
+  static async discoverIpWebcam(payload) {
+    const response = await axios.post(`${this.getBaseUrl()}/streams/discover-ipwebcam`, payload, { timeout: 20000 });
+    return response.data;
+  }
+
+  static async getModelCapabilities() {
+    const response = await axios.get(`${this.getBaseUrl()}/model/capabilities`, { timeout: 3000 });
+    return response.data;
+  }
+
+  static async getSystemHardware() {
+    const response = await axios.get(`${this.getBaseUrl()}/system/hardware`, { timeout: 3000 });
+    return response.data;
   }
 
   static async runAnalysis({ jobId, videoPath, cameraId, roadId, progressCallback }) {
